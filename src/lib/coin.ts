@@ -3,11 +3,11 @@ import { useSyncExternalStore } from 'react'; import { sendRaw, solana } from '.
 export const COIN = { supply: 1_000_000_000, decimals: 6, target: 85, /** percent of each trade before graduation */ toLauncher: 1, toFork: 2, toRaydium: 0.25, /** about, in SOL */ cost: 0.02 };
 export type CoinForm = { name: string; slug: string; ticker: string; message: string; about?: string; blockTime: 1 | 2 | 5; free: number; pic?: string; links?: Links; /** base64 of a square JPEG, 200 KB at most */ image: string };
 export type CoinStep = 'prepare' | 'wallet' | 'solana' | 'chain' | 'done';
-export type CoinDone = { mint: string; /** the transaction on Solana */ sig: string; chain: Chain };
+export type CoinDone = { mint: string; /** the transaction on Solana */ sig: string; chain: Chain; paired?: boolean };
 /** a coin that is launched, and its chain is not started yet */
 export type CoinWaiting = { mint: string; sig: string; form: CoinForm; at: number };
 type Kept = CoinWaiting & { /** Solana said the coin is there */ sure: boolean; /** after this block Solana can't take the transaction any more */ until: number };
-export const raydiumLink = (mint: string) => `https://raydium.io/launchpad/token/?mint=${mint}`;
+export const raydiumLink = (mint: string, /** it is paired with another coin, so it never was on the launch curve */ paired = false) => (paired ? `https://raydium.io/swap/?inputMint=sol&outputMint=${mint}` : `https://raydium.io/launchpad/token/?mint=${mint}`);
 const KEEP = 'fork.coin', EVENT = 'fork-coin', nothing = () => {}, wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); let mem: Kept | null | undefined, busy = false;
 const kept = (): Kept | null => { if (mem !== undefined) return mem; try { mem = JSON.parse(localStorage.getItem(KEEP) ?? 'null') as Kept | null; } catch { mem = null; } return mem ?? null; };
 const keep = (k: Kept | null) => { mem = k; try { if (k) localStorage.setItem(KEEP, JSON.stringify({ ...k, form: { ...k.form, image: '' } })); else localStorage.removeItem(KEEP); } catch { /* storage is off: it lasts until the tab is closed */ } if (typeof window !== 'undefined') window.dispatchEvent(new Event(EVENT)); };

@@ -23,15 +23,15 @@ export function buildBurn(b: { wallet: string; account: string; mint: string; am
 }
 
 // ---- reading
-export type Parsed = { sigs: Uint8Array[]; keys: Uint8Array[]; message: Uint8Array; list: { program: number; accounts: Uint8Array; data: Uint8Array }[] };
+export type Parsed = { /** the accounts that come out of lookup tables, as "table:place", in the order the message counts them */ loaded: string[]; sigs: Uint8Array[]; keys: Uint8Array[]; message: Uint8Array; list: { program: number; accounts: Uint8Array; data: Uint8Array }[] };
 /** legacy and version 0. Throws at anything that is not exactly one whole transaction */
 export function parse(raw: Uint8Array): Parsed {
   let i = 0; const bad = () => new Error('not a transaction'), take = (n: number) => { if (i + n > raw.length) throw bad(); i += n; return raw.slice(i - n, i); }, byte = () => take(1)[0], length = () => { let n = 0; for (let k = 0; k < 3; k++) { const b = byte(); n |= (b & 127) << (7 * k); if (!(b & 128)) { if (k && !b) throw bad(); return n; } } throw bad(); };
   const many = <T,>(n: number, f: () => T): T[] => { if (n > raw.length) throw bad(); return Array.from({ length: n }, f); };
   const sigs = many(length(), () => take(64)), start = i; let first = byte(); const v0 = first === 128; if (first > 127 && !v0) throw bad(); if (v0) first = byte(); take(2);
   if (!sigs.length || sigs.length !== first) throw bad(); const keys = many(length(), () => take(32)); take(32); if (keys.length < first) throw bad();
-  const list = many(length(), () => ({ program: byte(), accounts: take(length()), data: take(length()) })); if (v0) many(length(), () => { take(32); take(length()); take(length()); }); if (i !== raw.length) throw bad();
-  return { sigs, keys, message: raw.slice(start), list };
+  const list = many(length(), () => ({ program: byte(), accounts: take(length()), data: take(length()) })); const t = v0 ? many(length(), () => { const at = b58(take(32)), names = (n: number) => Array.from(take(n), (k) => `${at}:${k}`); return { w: names(length()), r: names(length()) }; }) : []; if (i !== raw.length) throw bad();
+  return { sigs, keys, message: raw.slice(start), list, loaded: [...t.flatMap((x) => x.w), ...t.flatMap((x) => x.r)] };
 }
 function burnIn(p: Parsed): Burn | null {
   const token = key32(TOKEN), memo = key32(MEMO); let burned: Burn | null = null, words = '';

@@ -6,7 +6,9 @@ export type Wallet = { name: string; icon: string; connect(): Promise<string>; s
   /** asks once for a burn made by burn.ts. raw is there when the wallet only signed it: then it still has to be sent. Throws a plain sentence, see surelyNot */
   burnWith(address: string, tx: Uint8Array): Promise<{ sig: string; raw?: Uint8Array }>;
   /** asks once for the launch of a coin made by launchlab.ts. open: nobody signed it yet, half: the key of the coin signed it already. raw: the wallet signed and somebody still has to send it, sig: the wallet sent it */
-  launchWith(address: string, open: Uint8Array, half: Uint8Array): Promise<{ raw: Uint8Array } | { sig: string }> };
+  launchWith(address: string, open: Uint8Array, half: Uint8Array): Promise<{ raw: Uint8Array } | { sig: string }>;
+  /** asks once for several transactions that belong together, and only signs them. See pair-coin.ts */
+  signMany?(address: string, list: Uint8Array[]): Promise<Uint8Array[]> };
 export type Holder = { wallet: string; key: string; at: number; sig: string; proof: string; tag: string; amount: number };
 export const NO_WALLET = 'There is no Solana wallet in this browser. On a phone, open this page inside your wallet app.';
 export const CHANGED = 'This wallet changes the text before it signs it, so the signature does not count. Try Phantom or Solflare.';
@@ -63,7 +65,10 @@ function fromStandard(w: Standard): Wallet {
     launchWith: (address, open, half) => starting(async () => {
       const account = [...last, ...w.accounts].find((a) => a.address === address); if (!account) throw new Plain('This account is not open in the wallet any more. Connect it again.', true); const can = (f: string) => !!w.features[f] && (!account.features || account.features.includes(f)), chain = 'solana:mainnet';
       if (can('solana:signTransaction')) { const [o] = await (w.features['solana:signTransaction'] as { signTransaction(i: object): Promise<readonly { signedTransaction: Uint8Array }[]> }).signTransaction({ account, transaction: open, chain }); return { raw: new Uint8Array(o.signedTransaction) }; }
-      if (!can('solana:signAndSendTransaction')) throw new Plain(NO_LAUNCH, true); const [o] = await (w.features['solana:signAndSendTransaction'] as { signAndSendTransaction(i: object): Promise<readonly { signature: Uint8Array }[]> }).signAndSendTransaction({ account, transaction: half, chain, options: { preflightCommitment: 'confirmed' } }); return { sig: sent(o?.signature).sig }; }) };
+      if (!can('solana:signAndSendTransaction')) throw new Plain(NO_LAUNCH, true); const [o] = await (w.features['solana:signAndSendTransaction'] as { signAndSendTransaction(i: object): Promise<readonly { signature: Uint8Array }[]> }).signAndSendTransaction({ account, transaction: half, chain, options: { preflightCommitment: 'confirmed' } }); return { sig: sent(o?.signature).sig }; }),
+    signMany: (address, list) => starting(async () => {
+      const account = [...last, ...w.accounts].find((a) => a.address === address); if (!account) throw new Plain('This account is not open in the wallet any more. Connect it again.', true); const f = w.features['solana:signTransaction'] as { signTransaction(...i: object[]): Promise<readonly { signedTransaction: Uint8Array }[]> } | undefined; if (!f || (account.features && !account.features.includes('solana:signTransaction'))) throw new Plain(NO_LAUNCH, true);
+      const o = await f.signTransaction(...list.map((transaction) => ({ account, transaction, chain: 'solana:mainnet' }))); if (o?.length !== list.length) throw new Plain('The wallet did not sign everything. Nothing was launched.', true); return o.map((x) => new Uint8Array(x.signedTransaction)); }) };
 }
 function fromOld(w: Old, name: string): Wallet {
   return { name, icon: '',

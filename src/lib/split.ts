@@ -27,7 +27,7 @@ const GUARD = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
 /** the wallet gave it back signed. '' = it still does exactly what we asked for and nothing else */
 export function changed(asked: Uint8Array, raw: Uint8Array): string {
   try {
-    const line = (t: Uint8Array) => { const p = parse(t), name = (i: number) => (p.keys[i] ? b58(p.keys[i]) : '?'); return { who: p.keys.slice(0, p.sigs.length).map((k) => b58(k)), does: p.list.map((q) => ({ program: name(q.program), all: [name(q.program), ...Array.from(q.accounts, name), toB64(q.data)].join() })) }; }, a = line(asked), b = line(raw), real = (l: typeof a) => l.does.filter((q) => q.program !== BUDGET && q.program !== GUARD).map((q) => q.all).join('|');
+    const line = (t: Uint8Array) => { const p = parse(t), name = (i: number) => (p.keys[i] ? b58(p.keys[i]) : (p.loaded[i - p.keys.length] ?? '?')); return { who: p.keys.slice(0, p.sigs.length).map((k) => b58(k)), does: p.list.map((q) => ({ program: name(q.program), all: [name(q.program), ...Array.from(q.accounts, name), toB64(q.data)].join() })) }; }, a = line(asked), b = line(raw), real = (l: typeof a) => l.does.filter((q) => q.program !== BUDGET && q.program !== GUARD).map((q) => q.all).join('|');
     return a.who.join() !== b.who.join() ? 'other signers' : real(a) !== real(b) ? 'something else' : '';
   } catch { return 'not a transaction'; }
 }

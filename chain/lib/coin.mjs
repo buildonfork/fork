@@ -58,25 +58,29 @@ export class Coins {
   drop(c) { this.all.delete(c.mint); rmSync(join(this.dir, `${c.mint}.json`), { force: true }); rmSync(join(this.dir, `${c.mint}.${c.type}`), { force: true }); }
   /** prepared, and the chain does not run yet */
   waiting() { return [...this.all.values()].filter((c) => !this.chain.has(c.mint)); }
-  held() { const now = Date.now(); return this.waiting().filter((c) => c.until > now && !c.split); }
+  held() { const now = Date.now(); return this.waiting().filter((c) => (c.until > now || c.run?.state === 'sending' || c.run?.state === 'open') && !c.split); }
   /** nobody else may take the slug while a person signs, or while a hard fork holds it. by: the same browser may, for example when the person said no in the wallet and tries again */
   free(slug, mint = '', by = '', split = '', join = false) { const s = this.split(slug); if (s && s !== split) throw new Say(`The name ${slug} is kept for a hard fork. Pick another one.`, 409); if (this.held().some((c) => c.slug === slug && c.mint !== mint && !(by && c.by === by))) throw new Say(join ? 'Somebody is launching this coin right now. Look again in a few minutes.' : `Somebody is launching a coin with the name ${slug} right now. Pick another one.`, 409); }
   /** the pool account as Solana has it, or null */
-  async pool(mint, commitment) { const r = await this.solana.ask('getAccountInfo', [poolOf(mint), { encoding: 'base64', commitment }]); if (!r || !('value' in r)) throw new Say('Solana does not answer right now. Try again in a minute.', 503); return r.value; }
+  async pool(mint, commitment) { return this.look(poolOf(mint), commitment); }
+  /** is it on Solana? A coin with a pair has no launch curve, so the coin itself is looked at */
+  there(c, commitment) { return c.pair ? this.look(c.mint, commitment) : this.pool(c.mint, commitment); }
+  async look(at, commitment) { const r = await this.solana.ask('getAccountInfo', [at, { encoding: 'base64', commitment }]); if (!r || !('value' in r)) throw new Say('Solana does not answer right now. Try again in a minute.', 503); return r.value; }
   /** taken(): throws when the chain could not start with this slug. Asked again after Solana answered */
   async prepare({ coin, pic }, taken) {
     const { mint } = coin, look = () => {
-      taken(); this.free(coin.slug, mint, coin.by, coin.split, coin.join); const old = this.all.get(mint); if (old && (old.wallet !== coin.wallet || old.split !== coin.split)) throw new Say('This coin is prepared by another wallet.', 409); if (this.chain.has(mint) || old?.there) throw new Say('This coin is already launched, so nothing about it can be changed.', 409);
+      taken(); this.free(coin.slug, mint, coin.by, coin.split, coin.join); const old = this.all.get(mint); if (old && (old.wallet !== coin.wallet || old.split !== coin.split)) throw new Say('This coin is prepared by another wallet.', 409); if (this.chain.has(mint) || old?.there || (old?.run && old.run.state !== 'failed')) throw new Say('This coin is already launched, so nothing about it can be changed.', 409);
       if (!old && this.waiting().filter((c) => !c.there).length >= MAX_WAITING) throw new Say('Many people are launching a coin right now. Try again later.', 503); return old;
     };
     // a coin that is already on Solana belongs to somebody: its picture and texts stay as they are
-    look(); if (await this.pool(mint, 'processed')) throw new Say('This coin is already launched, so nothing about it can be changed.', 409); const old = look(), now = Date.now(), c = { ...coin, made: now, until: now + (coin.join ? HOLD_JOIN : HOLD), there: false };
+    look(); if (await this.there(coin, 'processed')) throw new Say('This coin is already launched, so nothing about it can be changed.', 409); const old = look(), now = Date.now(), c = { ...coin, made: now, until: now + (coin.join ? HOLD_JOIN : HOLD), there: false };
     // the new try takes the place of the earlier ones from this browser
-    for (const q of this.held()) if (c.by && q.by === c.by && q.mint !== mint) this.save({ ...q, until: now });
+    for (const q of this.held()) if (c.by && q.by === c.by && q.mint !== mint && !q.run) this.save({ ...q, until: now });
     this.write(`${mint}.${c.type}`, pic); this.save(c); if (old && old.type !== c.type) rmSync(join(this.dir, `${mint}.${old.type}`), { force: true }); return { uri: `${this.url}/coin/${mint}.json`, slug: c.slug, name: c.name, ticker: c.ticker, until: c.until };
   }
   /** is the coin really there, the way it was prepared? Throws the reason if not */
   async check(c) {
+    if (c.pair) throw new Say('The chain of this coin starts by itself.', 409);
     const a = await this.pool(c.mint, 'confirmed'); if (!a) throw new Say('Solana does not show the coin yet.', 425); rightPool(a, { mint: c.mint, platform: this.platform, creator: c.wallet });
     if (!c.there && this.all.get(c.mint) === c) { c.there = true; this.save(c); } return { mint: c.mint, pool: poolOf(c.mint), wallet: c.wallet };
   }
@@ -91,5 +95,5 @@ export class Coins {
     if (!c) return null; if (end === 'json') return [this.data(c), cache]; return end === c.type ? [readFileSync(join(this.dir, `${mint}.${end}`)), { ...cache, 'content-type': KIND[end], 'content-security-policy': "default-src 'none'" }] : null;
   }
   /** what was prepared a day ago and never became a coin goes. Solana is asked first, so the data of a real coin never goes */
-  async sweep(now = Date.now()) { for (const c of this.waiting()) if (!c.there && now - c.made > DAY) try { const a = await this.pool(c.mint, 'confirmed'); if (this.all.get(c.mint) !== c || this.chain.has(c.mint)) continue; if (a) { c.there = true; this.save(c); } else this.drop(c); } catch (e) { this.log('coin not looked at', c.mint, e.message); } }
+  async sweep(now = Date.now()) { for (const c of this.waiting()) if (!c.there && !c.run && now - c.made > DAY) try { const a = await this.there(c, 'confirmed'); if (this.all.get(c.mint) !== c || this.chain.has(c.mint)) continue; if (a) { c.there = true; this.save(c); } else this.drop(c); } catch (e) { this.log('coin not looked at', c.mint, e.message); } }
 }

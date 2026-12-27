@@ -1,0 +1,5 @@
+// Makes chain/lib/pair-kit.mjs out of src/lib/pair-kit.ts: one source for the site and the server. Run it after every change there: node tools/pair-kit.mjs   (--look: only says if the file is the newest one)
+import { readFileSync, writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; import { rolldown } from 'rolldown';
+const at = (p) => fileURLToPath(new URL('../' + p, import.meta.url)), OUT = at('chain/lib/pair-kit.mjs');
+export async function made() { const b = await rolldown({ input: at('src/lib/pair-kit.ts'), platform: 'neutral', logLevel: 'silent' }), { output } = await b.generate({ format: 'esm', comments: false }); await b.close(); return '// Made by tools/pair-kit.mjs out of src/lib/pair-kit.ts. Do not change it here.\n' + output[0].code; }
+if (process.argv[1] === fileURLToPath(import.meta.url)) { const t = await made(); if (process.argv.includes('--look')) { const same = readFileSync(OUT, 'utf8') === t; console.log(same ? 'the newest' : 'old: run node tools/pair-kit.mjs'); process.exit(same ? 0 : 1); } writeFileSync(OUT, t); console.log('written', t.length, 'bytes'); }

@@ -19,6 +19,7 @@ The coin stays on Solana. Its chain is where people do things together: take a c
 7. Holders of $FORK can burn coins on Solana to pay for more actions on the chain `fork`, after the free ones of the day.
 8. The apps are Solana programs written in Rust (`chain/apps`). New ones can join the running chain `fork` through a block (`chain/builds`): people send ideas, Fork picks one, AI writes the app, Fork checks it, anybody can try it at [buildonfork.com/build](https://buildonfork.com/build), and holders vote.
 9. Fork This (`chain/lib/tweets.mjs`, `chain/lib/bot.mjs`): reply "fork this @ForkThisBot" under a post on X, or paste its link at [buildonfork.com/this](https://buildonfork.com/this), and the post gets its own chain. Block 1 carries the fingerprint of the post, not its words. An AI picks the name and the two sides, and refuses hate, private people and minors.
+10. Chain Pairs (`chain/lib/pairs.mjs`, `src/lib/pair-tx.ts`): a coin can be paired with the coin of another chain instead of SOL. All of it goes into a Raydium pool that is locked, and the new coin gets its own chain. Other coins can be launched on that one too, up to 4 levels. How it works: [docs/PAIRS.md](docs/PAIRS.md).
 
 ## Run it on your computer
 
@@ -90,7 +91,7 @@ Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes fo
 - Nothing on a Fork chain has a price, and no real coin ever moves onto one. A coin on Solana can lose all its value, and burned coins are gone forever.
 - The questions in `chain/lib/quiz.json` are samples. The live site uses others.
 
-More: [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md).
+More: [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md), [docs/PAIRS.md](docs/PAIRS.md).
 
 ## License
 

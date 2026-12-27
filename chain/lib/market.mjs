@@ -1,7 +1,7 @@
 // The prices of the coins that have a chain here. Everything is read from Solana itself: one question for all coins every few seconds, and trades from before that are filled in slowly.
 import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { LAUNCHLAB, WSOL, pda, poolOf } from './coin.mjs'; import { CP, bytesOf, cpOf } from './tx.mjs'; import { b58, unb58 } from './bytes.mjs'; import { safe } from './store.mjs';
+import { LAUNCHLAB, WSOL, pda, poolOf } from './coin.mjs'; import { CP, bytesOf, cpOf } from './tx.mjs'; import { b58, unb58 } from './bytes.mjs'; import { safe } from './store.mjs'; import { pairPool, readLevel } from './pair-kit.mjs';
 
 const MIN = 60000, DAY = 864e5, COIN = 1e6, SOL = 1e9, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** the two sides of Raydium's big SOL and USDC pool. Their relation is the price of SOL in dollars */
@@ -47,6 +47,8 @@ export class Market {
   stop() { this.off = true; this.save(); }
   save() { for (const k of this.all.values()) if (k.dirty) try { const f = join(this.dir, `${k.mint}.json`); safe(f + '.new', JSON.stringify({ seen: k.seen, full: k.full, c: k.c })); renameSync(f + '.new', f); k.dirty = false; } catch (e) { this.log('prices cannot be written', k.mint, e.message); } }
   #open(x) {
+    // a coin with a pair: its price is the one of its pair times what its own pool says. There are no trades from before we looked, because the chain starts right after the launch
+    if (x.way) { let old = {}; try { old = JSON.parse(readFileSync(join(this.dir, `${x.mint}.json`), 'utf8')); } catch { /* the first time */ } return { ...x, low: x.way.levels.at(-1).low, pool: pairPool(x.mint, x.pair.mint).pool, grad: false, price: 0, raised: 0, goal: 0, supply: 1e15, creator: x.wallet, c: Array.isArray(old.c) ? old.c : [], seen: Number(old.seen) || 0, full: true, from: null, dirty: false, left: 0, rest: 0, job: null }; }
     const { pool, solFirst, mints } = cpOf(x.mint), v = (m) => pda([Buffer.from('pool_vault'), unb58(pool), unb58(m)], CP), [a, b] = mints.map(v); let old = {}; try { old = JSON.parse(readFileSync(join(this.dir, `${x.mint}.json`), 'utf8')); } catch { /* the first time */ }
     const seen = Number(old.seen) || 0; return { ...x, pool: poolOf(x.mint), cp: { pool, solFirst, sol: solFirst ? a : b, coin: solFirst ? b : a }, vb: 0, grad: false, price: 0, raised: 0, goal: 0, owed: null, c: Array.isArray(old.c) ? old.c : [], seen, full: !!old.full, /** where the filling starts, null = nothing is missing */ from: old.full ? (Date.now() - seen > 3 * MIN ? seen : null) : 0, dirty: false, /** the filling: what is left to ask, and when it may go on */ left: 0, rest: 0, job: null };
   }
@@ -55,12 +57,13 @@ export class Market {
   async look() {
     const now = this.coins(), here = new Set(now.map((x) => x.mint)); for (const m of this.all.keys()) if (!here.has(m)) this.all.delete(m); for (const x of now) { const k = this.all.get(x.mint); if (k) Object.assign(k, x); else this.all.set(x.mint, this.#open(x)); }
     if (!now.length) return;
-    const list = [...this.all.values()], keys = [SOLS, USDS, ...list.flatMap((k) => [...(k.grad && k.vb ? [] : [k.pool]), ...(k.grad ? [k.cp.pool, k.cp.sol, k.cp.coin] : [])])], got = new Map();
+    const depth = (k) => k.way?.levels.length ?? 0, list = [...this.all.values()].sort((a, b) => depth(a) - depth(b)), keys = [SOLS, USDS, ...list.flatMap((k) => [...(k.grad && k.vb ? [] : [k.pool]), ...(k.grad ? [k.cp.pool, k.cp.sol, k.cp.coin] : [])])], got = new Map();
     for (let i = 0; i < keys.length; i += 100) { const part = keys.slice(i, i + 100), a = await this.solana.ask('getMultipleAccounts', [part, { encoding: 'base64', commitment: 'confirmed' }]); if (!Array.isArray(a?.value) || a.value.length !== part.length) throw new Error('Solana gave an answer we cannot read'); part.forEach((p, j) => got.set(p, a.value[j])); }
     const t = Date.now(), s = bytesOf(got.get(SOLS)), u = bytesOf(got.get(USDS)); if (s?.length >= 72 && u?.length >= 72 && key(s, 0) === WSOL && key(u, 0) === USDC && n(s, 64) > 0) this.usd = Number((n(u, 64) / 1e6 / (n(s, 64) / SOL)).toFixed(2));
     for (const k of list) { const p = this.#read(k, got); if (!p) continue; k.seen = t; if (k.price !== p) { k.price = p; put(k.c, t, p); k.dirty = true; if (k.c.length > MANY) k.c = thin(k.c, t); } } this.at = t; this.made.at = 0;
   }
   #read(k, got) {
+    if (k.way) { const up = this.all.get(k.pair.mint)?.price, a = got.get(k.pool); if (!up || !a) return 0; try { return round((Number(readLevel(k.pool, new Uint8Array(bytesOf(a)), k.mint, k.low).root) / 2 ** 64) ** 2 * up); } catch { return 0; } }
     const a = got.get(k.pool), b = a?.owner === LAUNCHLAB ? bytesOf(a) : null; if (b?.length >= 429) { const p = readPool(b); Object.assign(k, { supply: p.supply, sell: p.sell, vb: p.vb, vq: p.vq, base: p.base, creator: p.creator, raised: p.raised / SOL, goal: p.goal / SOL }); if (p.status === 2) k.grad = true; else return round(curve(k, p.sold)); }
     if (!k.grad) return 0; const c = got.get(k.cp.pool), d = c?.owner === CP ? bytesOf(c) : null, x = bytesOf(got.get(k.cp.sol)), y = bytesOf(got.get(k.cp.coin)); if (!(d?.length >= 413) || !(x?.length >= 72) || !(y?.length >= 72)) return 0;
     const [o0, o1] = owed(d); k.owed = k.cp.solFirst ? { sol: o0, coin: o1 } : { sol: o1, coin: o0 }; const sol = n(x, 64) - k.owed.sol, coin = n(y, 64) - k.owed.coin; return sol > 0 && coin > 0 ? round((sol / coin) * (COIN / SOL)) : 0;
@@ -94,8 +97,8 @@ export class Market {
   /** the last price before a time, null = older than everything we know */
   #before(k, t) { let p = null; const m = t / MIN; for (const c of k.c) { if (c[0] > m) break; p = c[3]; } return p; }
   #sum(k) {
-    const now = Date.now(), old = this.#before(k, now - DAY), base = old ?? (k.full ? curve(k, 0) : null), a = Math.max(now - DAY, old === null ? (k.c[0]?.[0] ?? 0) * MIN : 0), line = []; for (let i = 0, j = 0, p = base ?? k.c[0]?.[3] ?? k.price; i < 40; i++) { const t = a + ((now - a) * i) / 39; while (j < k.c.length && k.c[j][0] * MIN <= t) p = k.c[j++][3]; line.push(p); } line[39] = k.price;
-    return { slug: k.slug, name: k.name, ticker: k.ticker, mint: k.mint, pic: k.pic, born: k.born, wallet: k.wallet || k.creator, price: k.price, supply: k.supply / COIN, cap: k.price * (k.supply / COIN), graduated: k.grad, raised: k.raised, goal: k.goal, /** against the price a day ago, or at the launch when it is younger. null = not known yet */ change: base ? k.price / base - 1 : null, day: old !== null, line };
+    const now = Date.now(), old = this.#before(k, now - DAY), base = old ?? (k.way ? k.pair.first : k.full ? curve(k, 0) : null), a = Math.max(now - DAY, old === null ? (k.c[0]?.[0] ?? 0) * MIN : 0), line = []; for (let i = 0, j = 0, p = base ?? k.c[0]?.[3] ?? k.price; i < 40; i++) { const t = a + ((now - a) * i) / 39; while (j < k.c.length && k.c[j][0] * MIN <= t) p = k.c[j++][3]; line.push(p); } line[39] = k.price;
+    return { slug: k.slug, name: k.name, ticker: k.ticker, mint: k.mint, pic: k.pic, born: k.born, wallet: k.wallet || k.creator, price: k.price, supply: k.supply / COIN, cap: k.price * (k.supply / COIN), graduated: k.grad, raised: k.raised, goal: k.goal, /** the coin it is paired with, null = SOL */ pair: k.pair ? { slug: k.pair.slug, mint: k.pair.mint, name: k.pair.name, ticker: k.pair.ticker } : null, ...(k.way && { way: k.way }), /** against the price a day ago, or at the launch when it is younger. null = not known yet */ change: base ? k.price / base - 1 : null, day: old !== null, line };
   }
   list() { this.seen = Date.now(); if (!this.made.list || Date.now() - this.made.at > 1500) this.made = { at: Date.now(), list: { at: this.at, usd: this.usd, coins: [...this.all.values()].filter((k) => k.price).map((k) => this.#sum(k)) } }; return this.made.list; }
   /** one coin with its candles from this minute on. filling: older ones are still being read */

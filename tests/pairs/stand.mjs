@@ -1,0 +1,10 @@
+// Chain Pairs on this computer: the chain server (4700) and the site (4620), on the local copy of Solana (8899, start tests/holders/solana-copy.mjs first). Ctrl C stops both.   FORK_COPY=<folder with a copy of the chain fork> [PAIR_DATA=<folder>] node tests/pairs/stand.mjs
+import { spawn } from 'node:child_process'; import { cpSync, existsSync, mkdirSync } from 'node:fs'; import { join } from 'node:path'; import { fileURLToPath } from 'node:url';
+const ROOT = fileURLToPath(new URL('../..', import.meta.url)), DATA = process.env.PAIR_DATA || join(process.env.TMPDIR || '/tmp', 'pair-stand'), RPC = 'http://127.0.0.1:8899', kids = []; if (!process.env.FORK_COPY) throw new Error('FORK_COPY is missing');
+if (!existsSync(join(DATA, 'fork'))) { mkdirSync(DATA, { recursive: true }); cpSync(process.env.FORK_COPY, join(DATA, 'fork'), { recursive: true }); }
+const end = () => { for (const k of kids) k.kill('SIGTERM'); setTimeout(() => process.exit(0), 2500); }; process.on('SIGINT', end); process.on('SIGTERM', end);
+const run = (name, args, env) => { const p = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] }); for (const s of [p.stdout, p.stderr]) s.on('data', (d) => process.stdout.write(String(d).replace(/^(?=.)/gm, `[${name}] `))); kids.push(p); };
+/** --posts: chains made of posts, with a pretend X and a pretend Claude on 4792 */
+let posts = {}; if (process.argv.includes('--posts')) { const { fakeX } = await import('../../chain/tools/fake-x.mjs'); await fakeX({ port: 4792, xDelay: 20, aiDelay: 60 }); const w = 'http://127.0.0.1:4792'; posts = { THIS: '1', X_API: w, X_SITE: w, X_EMBED: w, AI_API: w, ANTHROPIC_API_KEY: 'test', X_BOT: '' }; }
+run('chain', ['--import', './tests/holders/places.mjs', 'chain/server.mjs'], { SOLANA_RPC: RPC, DATA_DIR: DATA, PORT: '4700', HOLDER_CHAINS: 'fork', TRUST_PROXY: '1', PAIRS: process.env.PAIRS ?? '1', PRICE_PACE: '1500', PUBLIC_URL: 'http://127.0.0.1:4700', ...posts });
+run('site', ['node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', '4620'], { NEXT_PUBLIC_CHAIN_URL: 'http://127.0.0.1:4700', NEXT_PUBLIC_SOLANA_RPC: RPC });
