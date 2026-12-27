@@ -64,6 +64,8 @@ export class Tweets {
   async begin(id, via, writer) {
     let post; try { post = await this.x.post(id); } catch (e) { if (e?.name === 'Gone' || e?.constructor?.name === 'Gone') throw new Say('This post is not there, or it is private.', 410); throw e; }
     if (rude(post.text) || rude(post.author)) return this.refuse(id, 'hate');
+    // somebody's own tag for our bot: there is nothing in it to make a chain from
+    if (/^fork\s*this[^\p{L}\p{N}]*$/iu.test(post.text.replace(/@\w+/g, ' ').trim())) return this.refuse(id, 'unclear');
     let idea; for (let i = 0; ; i++) { idea = await this.think.look(post); if (!idea.ok) return this.refuse(id, idea.why); const words = [idea.name, idea.ticker, ...idea.sides, idea.about]; if (words.some(rude)) return this.refuse(id, 'hate'); if (![idea.name, idea.ticker].some(posing)) break; if (i) throw new Say('No good name came up for this post. Try again.', 503); }
     if (this.stopped) throw new Say('The server is starting again. Try once more in a moment.', 503);
     /* unseen is only for the one who judges */ const { unseen, ...own } = post, sides = idea.sides, colors = tune(idea.colors), { card: base, program } = this.app; let card;

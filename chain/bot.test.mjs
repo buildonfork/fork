@@ -114,6 +114,16 @@ test('a tag gets one answer with the link, everything else is ignored', async ()
   w.f.tag({ parent: p.id, author: '700' }); await w.bot.tick(); assert.equal(w.f.replies.length, 2); assert.deepEqual(w.f.replies[1].leaveOut, []); assert.equal(w.made.length, 1);
 });
 
+test('talk about Fork This is not a tag', async () => {
+  const w = await world(), yes = ['fork this', 'Fork this!', 'FORK THIS 😂😂', 'please fork this', 'forkthis', '"fork this"', 'lmao this is gold, fork this', 'fork this one pls', 'fork this tweet', 'can you fork this for me?', 'Fork This is huge. fork this'], no = ['Fork This is huge', 'Fork This looks insane', 'wow Fork This just changed everything', 'you tag it and write "fork this" and that is it', 'Fork This by @BuildonFork', '#ForkThis', 'huge update', 'what does Fork This do'];
+  yes.forEach((t, i) => w.f.tag({ parent: w.f.post().id, author: String(100 + i), text: '@BuildonFork @ForkThisBot ' + t })); await w.bot.tick(); assert.equal(w.f.replies.length, yes.length);
+  no.forEach((t, i) => w.f.tag({ parent: w.f.post().id, author: String(200 + i), text: '@BuildonFork @ForkThisBot ' + t })); await w.bot.tick(); assert.equal(w.f.replies.length, yes.length);
+});
+
+test('one person gets ten answers a day, the others still get theirs', async () => {
+  const w = await world(), p = w.f.post(); for (let i = 0; i < 14; i++) w.f.tag({ parent: p.id, author: '900' }); await w.bot.tick(); assert.equal(w.f.replies.length, 10); w.f.tag({ parent: p.id, author: '901' }); await w.bot.tick(); assert.equal(w.f.replies.length, 11);
+});
+
 test('a no gets the fixed sentence, a limit and a post that is gone get nothing', async () => {
   const w = await world({ ideas: { nasty: { ok: false, why: 'hate' } } }); w.f.tag({ parent: w.f.post({ text: 'nasty' }).id }); w.f.tag({ parent: w.f.post({ gone: 404 }).id }); await w.bot.tick(); assert.deepEqual(w.f.replies.map((r) => r.text), ["This post can't become a chain."]);
   const l = await world(), bot = l.newBot({ make: async () => { throw new Say('limit', 429); } }); l.f.tag({ parent: '5' }); await bot.tick(); await nap(30); await bot.tick(); assert.equal(l.f.replies.length, 0);

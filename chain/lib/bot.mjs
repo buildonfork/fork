@@ -2,13 +2,18 @@
 import { mkdirSync, readFileSync } from 'node:fs'; import { join } from 'node:path';
 import { Later } from './store.mjs'; import { idAt, isId } from './x.mjs';
 const EVERY = 10e3, START = 600e3, OLD = 36e5, AT_ONCE = 8, KEEP = 5000, DAY = 864e5, AGAIN = [1, 4, 12];
-const TAG = /fork\s+this/i, OFF = /^(please\s+)?(stop|unsubscribe)\b/i, OUT = /\b(remove|delete)\b/i;
+const TAG = /(?<![#\w])fork\s*this\b/gi, OFF = /^(please\s+)?(stop|unsubscribe)\b/i, OUT = /\b(remove|delete)\b/i;
 const day = () => Math.floor(Date.now() / DAY);
 /** what a person wrote, without the @names X puts in front */
 const words = (t) => t.replace(/@\w+/g, ' ').replace(/\s+/g, ' ').trim();
+/** "Fork This" is also our name, and X puts @names in front of every comment under a post that has them: "Fork This is huge" is talk about it, nobody asks for a chain there */
+const TALK = /^\s+(?:is|isn['’]?t|was|will|would|can|could|might|has|just|really|looks?|sounds?|seems?|feels?|goes|went|works?|makes|does|do|means?|gonna|by|update|feature|bot|launch)\b/i;
+const asks = (t) => [...t.matchAll(TAG)].some((m) => { const before = t.slice(0, m.index), after = t.slice(m.index + m[0].length); return !TALK.test(after) && !(/["“”«]\s*$/.test(before) && /[\p{L}\p{N}]/u.test(before + after)); });
+/** answers for one person a day, so nobody can use up the ones of everybody else */
+const PERSON = 10;
 /** state: since = the last tag we saw. tags = { id: [state, ms, tag while it waits] }, state: wait, answering, done, quiet (no answer), unsure (maybe answered, never again) */
 export class Bot {
-  #timer = null; #on = false; #busy = new Map(); #asking = null; #pause = 0; #hold = 0;
+  #timer = null; #per = { day: 0, n: new Map() }; #on = false; #busy = new Map(); #asking = null; #pause = 0; #hold = 0;
   constructor({ x, handle, dir, url, make, row, wipe, answered, most, every, log }) {
     Object.assign(this, { x, handle, dir, make, row, wipe, answered, url: String(url).replace(/\/+$/, ''), most: Number(most ?? 190), every: Number(every) || EVERY, log: log ?? (() => {}) }); mkdirSync(dir, { recursive: true }); this.file = new Later(join(dir, 'bot.json'));
     let s; try { s = JSON.parse(readFileSync(join(dir, 'bot.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw new Error('The file bot.json is damaged. Put back a copy of it.'); }
@@ -42,7 +47,7 @@ export class Bot {
   /** what somebody wants from us: 'out' = the author takes the post away, 'off' = no more answers, 'tag', or '' */
   #wants(m) {
     if (m.author === this.x.me) return ''; const t = words(m.text); if (OUT.test(t) && this.#theirs(m)) return 'out';
-    if (TAG.test(t)) return !m.parent || !m.parentAuthor || m.parentAuthor === this.x.me || this.s.off.has(m.author) || Date.now() - m.time > OLD ? '' : 'tag';
+    if (asks(t)) return !m.parent || !m.parentAuthor || m.parentAuthor === this.x.me || this.s.off.has(m.author) || Date.now() - m.time > OLD ? '' : 'tag';
     return OFF.test(t) && t.split(' ').length <= 4 ? 'off' : '';
   }
   /** the chain of the post that this person wrote, if there is one in this conversation */
@@ -60,7 +65,7 @@ export class Bot {
     const what = this.#wants({ ...m, time: Date.now() });
     if (what === 'off') { this.s.off.add(m.author); return this.#set(id, 'done'); }
     if (what === 'out') { const r = this.#theirs(m); try { if (!r.wiped) await this.wipe(r.id, 'the author asked'); } catch (e) { return this.#later(id, m, e); } return this.s.off.has(m.author) ? this.#set(id, 'done') : this.#answer(id, m, 'Removed.'); }
-    if (what !== 'tag' || !this.#room()) return this.#set(id, 'quiet');
+    if (what !== 'tag' || !this.#room() || !this.#turn(m)) return this.#set(id, 'quiet');
     let c; try { c = await this.make(m.parent, { via: 'bot', who: m.author, writer: m.parentAuthor }); }
     catch (e) { if (e?.code === 451) return this.#answer(id, m, "This post can't become a chain."); return typeof e?.code !== 'number' || e.code >= 500 ? this.#later(id, m, e) : this.#set(id, 'quiet'); }
     // the same words twice could look like spam to X, so an old chain says where it is
@@ -68,6 +73,8 @@ export class Bot {
   }
   /** something is broken for a moment: three more tries, then we give up and say nothing */
   #later(id, m, e) { if (m.n >= AGAIN.length) { this.log('bot', id, 'given up', e?.code ?? e?.name); return this.#set(id, 'quiet'); } this.#set(id, 'wait', { ...m, n: m.n + 1, next: Math.max(Date.now() + this.every * AGAIN[m.n], e?.until ?? 0) }); }
+  /** a tag that is tried again is still the same one */
+  #turn(m) { if (this.#per.day !== day()) this.#per = { day: day(), n: new Map() }; const n = this.#per.n.get(m.author) ?? 0; if (m.n > 0) return true; if (n >= PERSON) return false; this.#per.n.set(m.author, n + 1); return true; }
   #room() { if (this.s.day !== day()) { this.s.day = day(); this.s.sent = 0; } return this.s.sent < this.most; }
   async #answer(id, m, text, link) {
     if (!this.#room()) return this.#set(id, 'quiet'); this.s.sent++; await this.#set(id, 'answering'); let own;
