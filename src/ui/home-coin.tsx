@@ -1,7 +1,7 @@
 'use client';
 import './home-coin.css'; import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'; import Link from 'next/link';
 import { BRAND, SLUG } from '@/lib/brand'; import { ago, chain, cut, height, lastBlocks, makerName, me, net, num, useLive, type Chain, type SBlock } from '@/lib/chains'; import { useMakers, type Makers } from '@/lib/maker'; import { polls } from '@/lib/votes';
-import { CoinBar } from './coin'; import { Total } from './fuel-parts'; import { Unreachable } from './kit'; import { Odo, useMounted, useTick } from './parts'; import { Fill, lead, leftSay, open } from './vote-parts'; import { AskHere } from './build/news';
+import { CoinBar } from './coin'; import { Locked } from './fuel-parts'; import { Unreachable } from './kit'; import { Odo, useMounted, useTick } from './parts'; import { Fill, lead, leftSay, open } from './vote-parts'; import { AskHere } from './build/news';
 
 const COIN = '$' + BRAND.ticker, SHOWN = 6;
 const called = (p: { key: string; name: string }) => (p.key && p.key === me() ? 'you' : p.name || cut(p.key));
@@ -38,6 +38,6 @@ export function HomeCoin() {
   return <section id="coin" className="coin" data-still={calm || undefined} aria-label={`The chain of ${COIN}`}><div className="wrap">
     <div className="coin-g"><div className="coin-t hang"><h2>{COIN} has its own chain.</h2><p className="lead">Its holders make the blocks, in their browsers. Fork picks whose turn it is, checks every block, and makes it when nobody is there.</p><CoinBar /><div className="row"><Link className="btn big" href="/make">Make blocks</Link><Link className="btn alt big" href="/vote">Vote</Link></div><p className="soft small">For wallets with at least {num(makers?.min || 10000)} {COIN}. Making blocks and voting earn nothing. <Link className="link" href={`/c/${SLUG}`}>Open the chain</Link></p></div>
       {x && <Moon x={x} b={l[0]} />}</div>
-    {x ? <><Road x={x} l={l} /><Now x={x} m={makers} />{x.gas && <p className="coin-burn"><b><Total x={x} /></b>, as gas for this chain. <Link className="link" href="/fuel">Fuel</Link></p>}<AskHere id="ask-home" /><Teaser x={x} /></> : mounted && net() === 'off' ? <Unreachable /> : <div className="road" aria-hidden />}
+    {x ? <><Road x={x} l={l} /><Now x={x} m={makers} /><p className="coin-burn"><b><Locked /></b></p><AskHere id="ask-home" /><Teaser x={x} /></> : mounted && net() === 'off' ? <Unreachable /> : <div className="road" aria-hidden />}
   </div></section>;
 }

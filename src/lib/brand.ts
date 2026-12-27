@@ -9,6 +9,8 @@ export const BRAND = {
   ticker: 'FORK',
   /** the address of our own coin on Solana */
   mint: '5aXKxK2JM4cezktAzzwu6oSL1BtivLyJa1byCSeFfork',
+  /** the locked part of the supply, and the lock on Solana (Streamflow, 11,999,995 coins). It ends on 26 January 2027, 15:30 UTC: change this line then */
+  lock: { share: '1.2%', at: '4yZ9hJ6qwmw9BcHQtCzHBPsLwuL2isLvBtnstXa4vegr' },
   /** the web address, for example "example.com". Empty until we own one */
   domain: 'buildonfork.com',
   /** the X account without the @, for example "example". While it is empty, no X link is shown anywhere */

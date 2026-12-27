@@ -15,9 +15,11 @@ export const BurnLine = ({ x, t }: { x: Chain; t: Tx }) => { const b = burnOf(t)
 /** everything that was burned. This browser adds it up from the blocks as soon as it has them all, before that it is the server's number */
 export function burnedOn(x: Chain): { burned: bigint; burns: number } { if (!loaded(x)) return { burned: BigInt(x.gas?.burned ?? 0), burns: x.gas?.burns ?? 0 }; let burned = 0n, burns = 0; for (const t of allTxs(x)) { const b = burnOf(t); if (b) { burned += BigInt(b.amount); burns++; } } return { burned, burns }; }
 export const Total = ({ x }: { x: Chain }) => (x.gas ? <>{coins(burnedOn(x).burned, x.gas.decimals)} {COIN} burned so far</> : null);
+/** the locked part of the supply. The number leads to the lock itself */
+export const Locked = () => <>Supply locked: <a className="link" href={`https://app.streamflow.finance/contract/solana/mainnet/${BRAND.lock.at}`} target="_blank" rel="noreferrer">{BRAND.lock.share}</a></>;
 /** the total, how many burns, and the newest ones */
 export function Burned({ x, k = 5, link = true }: { x: Chain; k?: number; link?: boolean }) {
-  if (!x.gas) return null; const l = allTxs(x).filter(burnOf).slice(-k).reverse(), { burns } = burnedOn(x);
-  return <section className="burned" aria-label={`Burned ${COIN}`}><div className="bu-t"><h2><Total x={x} /></h2><p className="soft">{burns ? `${num(burns)} ${burns === 1 ? 'burn' : 'burns'}, counted from the blocks. ` : ''}{coins(x.gas.price, x.gas.decimals)} {COIN} is one action.</p>{link && <Link className="btn alt" href="/fuel">Get fuel</Link>}</div>
+  if (!x.gas) return null; const l = allTxs(x).filter(burnOf).slice(-k).reverse(), { burned, burns } = burnedOn(x);
+  return <section className="burned" aria-label={link ? 'Locked supply and fuel' : `Burned ${COIN}`}><div className="bu-t"><h2>{link ? <Locked /> : <Total x={x} />}</h2><p className="soft">{link && burns > 0 && `Fuel used: ${coins(burned, x.gas.decimals)} ${COIN}. `}{burns ? `${num(burns)} ${burns === 1 ? 'burn' : 'burns'}, counted from the blocks. ` : ''}{coins(x.gas.price, x.gas.decimals)} {COIN} is one action.</p>{link && <Link className="btn alt" href="/fuel">Get fuel</Link>}</div>
     {l.length > 0 ? <ol className="bu-l">{l.map((t) => <li key={t.id}><BurnLine x={x} t={t} /><Link className="link mono" href={`/c/${x.slug}/block/${t.n}`}>block {num(t.n)}</Link><span className="soft" suppressHydrationWarning>{ago(timeOf(x, t.n))}</span></li>)}</ol> : <p className="soft bu-0">Every burn will stand here, with its block and its place on Solana.</p>}</section>;
 }
