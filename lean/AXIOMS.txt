@@ -1,0 +1,55 @@
+54 theorems
+Crown.App.mk.inj: none
+Crown.App.mk.injEq: propext
+Crown.App.mk.sizeOf_spec: none
+Crown.History.brecOn: Classical.choice, Quot.sound, propext
+Crown.Key.mk.inj: none
+Crown.Key.mk.injEq: propext
+Crown.Key.mk.sizeOf_spec: none
+Crown.Real.small: Quot.sound, propext
+Crown.Real.stack: Quot.sound, propext
+Crown.all: Classical.choice, Quot.sound, propext
+Crown.all_three_right: Classical.choice, Quot.sound, propext
+Crown.any_history: Classical.choice, Quot.sound, propext
+Crown.at_le: Classical.choice, Quot.sound, propext
+Crown.at_toNat: Classical.choice, Quot.sound, propext
+Crown.clock_run: Classical.choice, Quot.sound, propext
+Crown.clocked_len: Classical.choice, Quot.sound, propext
+Crown.clocked_mem: Classical.choice, Quot.sound, propext
+Crown.clocked_slot: Classical.choice, Quot.sound, propext
+Crown.every_answer: Classical.choice, Quot.sound, propext
+Crown.goOn: none
+Crown.it_can_be_full: Classical.choice, Quot.sound, propext
+Crown.it_moves: Classical.choice, Quot.sound, propext
+Crown.it_says_ten: Classical.choice, Quot.sound, propext
+Crown.it_wants_a_signature: Classical.choice, Quot.sound, propext
+Crown.load64: Quot.sound, propext
+Crown.load8: none
+Crown.mask_eq: Classical.choice, Quot.sound, propext
+Crown.never_starts_again: Classical.choice, Quot.sound, propext
+Crown.not_twice: Classical.choice, Quot.sound, propext
+Crown.only_to_a_signer: Classical.choice, Quot.sound, propext
+Crown.pubkeyEq_run: Classical.choice, Quot.sound, propext
+Crown.put_at: Classical.choice, Quot.sound, propext
+Crown.put_mem: Classical.choice, Quot.sound, propext
+Crown.put_read: Classical.choice, Quot.sound, propext
+Crown.real_again: Classical.choice, Quot.sound, propext
+Crown.real_full: Classical.choice, Quot.sound, propext
+Crown.real_next: Classical.choice, Quot.sound, propext
+Crown.real_takes: Classical.choice, Quot.sound, propext
+Crown.real_unsigned: Classical.choice, Quot.sound, propext
+Crown.refused_changes_nothing: Classical.choice, Quot.sound, propext
+Crown.run: Classical.choice, Quot.sound, propext
+Crown.same: Classical.choice, Quot.sound, propext
+Crown.second: Classical.choice, Quot.sound, propext
+Crown.stateAt_hi: Classical.choice, Quot.sound, propext
+Crown.stateAt_lo: Classical.choice, Quot.sound, propext
+Crown.stateAt_toNat: Classical.choice, Quot.sound, propext
+Crown.stopHere: none
+Crown.store: Classical.choice, Quot.sound, propext
+Crown.storeLast: Classical.choice, Quot.sound, propext
+Crown.taken_app: Classical.choice, Quot.sound, propext
+Crown.taken_mem: Classical.choice, Quot.sound, propext
+Crown.taken_stateAt: Classical.choice, Quot.sound, propext
+Crown.toNat8: Quot.sound, propext
+Crown.two_in_a_row: Classical.choice, Quot.sound, propext

@@ -1,0 +1,12 @@
+name = "crown"
+version = "1.0.0"
+defaultTargets = ["Crown"]
+
+[[require]]
+name = "lean-svm"
+git = "https://github.com/aeyakovenko/lean-svm"
+rev = "1a4c54d199420d9f3b61c9b57f90c24f9d2d43bd"
+
+[[lean_lib]]
+name = "Crown"
+globs = ["Crown.+"]
