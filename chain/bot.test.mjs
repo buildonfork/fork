@@ -85,7 +85,7 @@ test('the check for the owner: says what works, what to fix, never a key, and co
   // twice in a row costs once, and nothing is made or answered
   const n = w.f.calls.length; assert.equal(await c.look(), a); assert.equal(w.f.calls.length, n); assert.equal(w.f.replies.length, 0); assert.equal(w.made.length, 0);
   // nothing is set
-  const off = await world({ on: false }), b = await own(off)({ ...SET, X_BOT: '', ANTHROPIC_API_KEY: undefined }).look(); assert.match(b, /Not set yet: X_BOT, ANTHROPIC_API_KEY\./); assert.match(b, /not connected to X/); assert.match(b, /2 things to fix\.$/);
+  const off = await world({ on: false }), b = await own(off)({ ...SET, X_BOT: '', ANTHROPIC_API_KEY: undefined }).look(); assert.match(b, /Not in Railway yet: X_BOT, ANTHROPIC_API_KEY\./); assert.match(b, /not connected to X/); assert.match(b, /2 things to fix\.$/);
   // no credits on X, a wrong key for Claude
   const bad = await world(), look = own(bad); bad.f.fail('tags', 402); bad.f.fail('tweet', 402); bad.f.fail('ai', 401, 2); const d = await look(SET, true).look(); assert.match(d, /can't read who tags it \(402\)/); assert.match(d, /can't read pictures/); assert.match(d, /Claude does not answer/); assert.match(d, /open for everybody/); assert.ok(![a, b, d].join().includes('hush'));
 });
@@ -120,12 +120,22 @@ test('talk about Fork This is not a tag', async () => {
   no.forEach((t, i) => w.f.tag({ parent: w.f.post().id, author: String(200 + i), text: '@BuildonFork @ForkThisBot ' + t })); await w.bot.tick(); assert.equal(w.f.replies.length, yes.length);
 });
 
+test('our name alone is a tag, and so is "fork" or "fork it"', async () => {
+  const w = await world(), say = (t, i) => w.f.tag({ parent: w.f.post().id, author: String(300 + i), text: t });
+  const yes = ['@ann @ForkThisBot', '@ann @forkthisbot ', '@BuildonFork @ForkThisBot @ForkThisBot', '@ann @ForkThisBot fork', '@ann @ForkThisBot Fork it!', '@ann @ForkThisBot fork it please \u{1F64F}', '@ann @ForkThisBot pls fork'], no = ['@BuildonFork @ForkThisBot @friend', '@BuildonFork @ForkThisBot \u{1F525}\u{1F525}', '@BuildonFork @ForkThisBot https://t.co/abc', '@BuildonFork @ForkThisBot ??', '@BuildonFork So, any response to the bot? @ForkThisBot ??', '@BuildonFork @ForkThisBot is it live yet', '@BuildonFork @ForkThisBot fork is great', '@BuildonFork @ForkThisBot a fork'];
+  yes.forEach(say); await w.bot.tick(); assert.equal(w.f.replies.length, yes.length); no.forEach((t, i) => say(t, 50 + i)); await w.bot.tick(); assert.equal(w.f.replies.length, yes.length);
+});
+
+test('six times no in a row: never the same words twice', async () => {
+  const w = await world({ ideas: { nasty: { ok: false, why: 'hate' } } }); for (let i = 0; i < 6; i++) w.f.tag({ parent: w.f.post({ text: 'nasty' }).id, author: String(400 + i) }); await w.bot.tick(); const l = w.f.replies.map((r) => r.text); assert.equal(l.length, 6); assert.equal(new Set(l).size, 6);
+});
+
 test('one person gets ten answers a day, the others still get theirs', async () => {
   const w = await world(), p = w.f.post(); for (let i = 0; i < 14; i++) w.f.tag({ parent: p.id, author: '900' }); await w.bot.tick(); assert.equal(w.f.replies.length, 10); w.f.tag({ parent: p.id, author: '901' }); await w.bot.tick(); assert.equal(w.f.replies.length, 11);
 });
 
-test('a no gets the fixed sentence, a limit and a post that is gone get nothing', async () => {
-  const w = await world({ ideas: { nasty: { ok: false, why: 'hate' } } }); w.f.tag({ parent: w.f.post({ text: 'nasty' }).id }); w.f.tag({ parent: w.f.post({ gone: 404 }).id }); await w.bot.tick(); assert.deepEqual(w.f.replies.map((r) => r.text), ["This post can't become a chain."]);
+test('a no gets a short sentence, a limit and a post that is gone get nothing', async () => {
+  const w = await world({ ideas: { nasty: { ok: false, why: 'hate' } } }); w.f.tag({ parent: w.f.post({ text: 'nasty' }).id }); w.f.tag({ parent: w.f.post({ gone: 404 }).id }); await w.bot.tick(); assert.equal(w.f.replies.length, 1); assert.match(w.f.replies[0].text, /can't|no chain/);
   const l = await world(), bot = l.newBot({ make: async () => { throw new Say('limit', 429); } }); l.f.tag({ parent: '5' }); await bot.tick(); await nap(30); await bot.tick(); assert.equal(l.f.replies.length, 0);
   const m = await world({ most: 3 }); for (let i = 0; i < 6; i++) m.f.tag({ parent: newId(), author: String(i + 1) }); await m.bot.tick(); assert.equal(m.f.replies.length, 3);
 });

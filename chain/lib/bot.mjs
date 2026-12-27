@@ -1,4 +1,4 @@
-// The bot on X: somebody writes "fork this" under a post, and it answers with the link of the chain. One answer for one tag, never two.
+// The bot on X: somebody writes "fork this" under a post, and it answers with the link of the chain. One answer for one tag, never two. See docs/FORK-THIS.md
 import { mkdirSync, readFileSync } from 'node:fs'; import { join } from 'node:path';
 import { Later } from './store.mjs'; import { idAt, isId } from './x.mjs';
 const EVERY = 10e3, START = 600e3, OLD = 36e5, AT_ONCE = 8, KEEP = 5000, DAY = 864e5, AGAIN = [1, 4, 12];
@@ -9,11 +9,18 @@ const words = (t) => t.replace(/@\w+/g, ' ').replace(/\s+/g, ' ').trim();
 /** "Fork This" is also our name, and X puts @names in front of every comment under a post that has them: "Fork This is huge" is talk about it, nobody asks for a chain there */
 const TALK = /^\s+(?:is|isn['’]?t|was|will|would|can|could|might|has|just|really|looks?|sounds?|seems?|feels?|goes|went|works?|makes|does|do|means?|gonna|by|update|feature|bot|launch)\b/i;
 const asks = (t) => [...t.matchAll(TAG)].some((m) => { const before = t.slice(0, m.index), after = t.slice(m.index + m[0].length); return !TALK.test(after) && !(/["“”«]\s*$/.test(before) && /[\p{L}\p{N}]/u.test(before + after)); });
+/** "fork", "fork it please": short, and nothing else */
+const SHORT = /^(?:(?:please|pls|plz)\s+)?fork(?:\s+(?:it|that|one|now|please|pls|plz))*$/i;
+/** many people write only our name. X puts @names in front of every comment under a post that has them, so our name has to be the last one, and there may be no other word, picture or emoji */
+const only = (text, handle) => !words(text) && text.match(/@\w+/g)?.at(-1)?.toLowerCase() === `@${handle}`.toLowerCase();
+const plain = (t) => t.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+/** X may refuse the same words twice, so a no has more than one way to say it */
+const NOS = ["This post can't become a chain. Try another one.", "This one can't become a chain. Try another post.", "Sorry, this post can't become a chain.", "Sorry, no chain for this post. Try another one.", "This post can't be forked. Try another one.", "Sorry, this one can't be forked. Try another post."];
 /** answers for one person a day, so nobody can use up the ones of everybody else */
 const PERSON = 10;
 /** state: since = the last tag we saw. tags = { id: [state, ms, tag while it waits] }, state: wait, answering, done, quiet (no answer), unsure (maybe answered, never again) */
 export class Bot {
-  #timer = null; #per = { day: 0, n: new Map() }; #on = false; #busy = new Map(); #asking = null; #pause = 0; #hold = 0;
+  #no = Math.floor(Math.random() * NOS.length); #timer = null; #per = { day: 0, n: new Map() }; #on = false; #busy = new Map(); #asking = null; #pause = 0; #hold = 0;
   constructor({ x, handle, dir, url, make, row, wipe, answered, most, every, log }) {
     Object.assign(this, { x, handle, dir, make, row, wipe, answered, url: String(url).replace(/\/+$/, ''), most: Number(most ?? 190), every: Number(every) || EVERY, log: log ?? (() => {}) }); mkdirSync(dir, { recursive: true }); this.file = new Later(join(dir, 'bot.json'));
     let s; try { s = JSON.parse(readFileSync(join(dir, 'bot.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw new Error('The file bot.json is damaged. Put back a copy of it.'); }
@@ -47,7 +54,7 @@ export class Bot {
   /** what somebody wants from us: 'out' = the author takes the post away, 'off' = no more answers, 'tag', or '' */
   #wants(m) {
     if (m.author === this.x.me) return ''; const t = words(m.text); if (OUT.test(t) && this.#theirs(m)) return 'out';
-    if (asks(t)) return !m.parent || !m.parentAuthor || m.parentAuthor === this.x.me || this.s.off.has(m.author) || Date.now() - m.time > OLD ? '' : 'tag';
+    if (asks(t) || SHORT.test(plain(t)) || only(m.text, this.handle)) return !m.parent || !m.parentAuthor || m.parentAuthor === this.x.me || this.s.off.has(m.author) || Date.now() - m.time > OLD ? '' : 'tag';
     return OFF.test(t) && t.split(' ').length <= 4 ? 'off' : '';
   }
   /** the chain of the post that this person wrote, if there is one in this conversation */
@@ -67,7 +74,7 @@ export class Bot {
     if (what === 'out') { const r = this.#theirs(m); try { if (!r.wiped) await this.wipe(r.id, 'the author asked'); } catch (e) { return this.#later(id, m, e); } return this.s.off.has(m.author) ? this.#set(id, 'done') : this.#answer(id, m, 'Removed.'); }
     if (what !== 'tag' || !this.#room() || !this.#turn(m)) return this.#set(id, 'quiet');
     let c; try { c = await this.make(m.parent, { via: 'bot', who: m.author, writer: m.parentAuthor }); }
-    catch (e) { if (e?.code === 451) return this.#answer(id, m, "This post can't become a chain."); return typeof e?.code !== 'number' || e.code >= 500 ? this.#later(id, m, e) : this.#set(id, 'quiet'); }
+    catch (e) { if (e?.code === 451) return this.#answer(id, m, NOS[this.#no++ % NOS.length]); return typeof e?.code !== 'number' || e.code >= 500 ? this.#later(id, m, e) : this.#set(id, 'quiet'); }
     // the same words twice could look like spam to X, so an old chain says where it is
     return this.#answer(id, m, c.fresh === false && c.height ? `${c.name} is already live, now at block ${c.height}: ${this.url}/c/${c.slug}` : `${c.name} is live: ${this.url}/c/${c.slug}`, true);
   }
