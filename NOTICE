@@ -22,6 +22,13 @@ Firedancer, by the Firedancer contributors. Apache License 2.0.
   It is not in this repository. chain/Dockerfile downloads release v26.11.5, builds it unchanged together with
   chain/firedancer/fork_witness.c, and puts its LICENSE and NOTICE next to the finished program
 
+Quantum-safe signatures (ML-DSA-44). All MIT License, nothing of it is audited.
+  solana-ml-dsa 0.1.0, by Blueshift                       https://github.com/blueshift-gg/solana-ml-dsa, inside chain/engine.wasm
+  solana-shake 0.1.1, by Dean Little and Blueshift        https://github.com/blueshift-gg/solana-shake, inside chain/engine.wasm
+  @noble/post-quantum 0.8.1, @noble/hashes 2.5.1, @noble/curves 2.5.2, by Paul Miller
+                                                          https://github.com/paulmillr/noble-post-quantum, inside public/ml-dsa.js
+  License texts: public/engine/ML-DSA-LICENSES.txt
+
 chain/engine.wasm is built from chain/engine. It contains these crates, LiteSVM and the other
 Rust crates listed with their versions in chain/engine/Cargo.lock, each under its own license.
 

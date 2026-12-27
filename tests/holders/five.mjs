@@ -1,34 +1,37 @@
 // Five browsers make blocks at once. 1 and 2 honest (Edge), 3 lies, 4 closes in the middle of its turn, 5 is a phone (WebKit).
 // A sixth visitor plays. Everything is proven from the server's blocks, not from what the pages say. Needs the stand. node tests/holders/five.mjs
 import { chromium, devices, webkit } from 'playwright'; import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'; import { mkdirSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
+import { link, person, place, tx as newTx } from '../../chain/tools/quantum-kit.mjs';
 const SITE = process.env.SITE || 'http://127.0.0.1:4620', API = process.env.API || 'http://127.0.0.1:4700', C = `${API}/c/fork`, SHOTS = process.env.SHOTS || 'test-pictures', RUN = Number(process.env.RUN_MS || 38000);
 const T0 = Date.now(), nap = (ms) => new Promise((r) => setTimeout(r, ms)), secs = () => ((Date.now() - T0) / 1000).toFixed(1).padStart(5), say = (...a) => console.log(secs(), ...a), WALLET = fileURLToPath(new URL('wallet.js', import.meta.url)); mkdirSync(SHOTS, { recursive: true });
 const json = async (p) => { const r = await fetch(C + p); if (!r.ok) throw new Error(`${p} ${r.status}`); return r.json(); }, until = async (f, ms, what) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v) return v; if (Date.now() > end) throw new Error('waited too long for ' + what); await nap(60); } };
 const guard = setTimeout(() => { console.log('STOP: too slow'); process.exit(2); }, Number(process.env.MAX_MS || 115000));
 
 // ---- reading blocks by hand, not with the server's own code
-const sha = (...p) => { const h = createHash('sha256'); for (const q of p) h.update(q); return h.digest(); }, ABC = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', DER = Buffer.from('302a300506032b6570032100', 'hex');
+const sha = (...p) => { const h = createHash('sha256'); for (const q of p) h.update(q); return h.digest(); }, ABC = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', DER = Buffer.from('302a300506032b6570032100', 'hex'), PQ = Buffer.from('30820532300b06096086480165030403110382052100', 'hex'), keys = new Map();
 const b58 = (b) => { let n = BigInt('0x' + b.toString('hex')), s = ''; while (n) { s = ABC[Number(n % 58n)] + s; n /= 58n; } for (const v of b) { if (v) break; s = '1' + s; } return s; };
 function open(b, chainId) {
-  let at = 148; const txs = []; for (let i = b.readUInt32LE(144); i; i--) { const l = b.readUInt32LE(at); txs.push(b.subarray(at + 4, at + 4 + l)); at += 4 + l; } const more = b.length - at; if (more !== 0 && more !== 96) throw new Error('a block of a strange length');
-  const maker = more ? b.subarray(at, at + 32) : null, hash = b.subarray(112, 144), own = sha(b.subarray(0, 48), sha(b.subarray(148, at)), b.subarray(48, 112), ...(maker ? [maker] : []));
-  const signed = !maker || verify(null, Buffer.concat([Buffer.from('fork: I made this block '), chainId, hash]), createPublicKey({ key: Buffer.concat([DER, maker]), format: 'der', type: 'spki' }), b.subarray(at + 32));
-  return { n: Number(b.readBigUInt64LE(0)), time: Number(b.readBigInt64LE(8)), parent: b.subarray(16, 48).toString('hex'), hash: hash.toString('hex'), maker: maker ? b58(maker) : '', txs, ok: own.equals(hash) && signed };
+  let at = 148; const txs = []; for (let i = b.readUInt32LE(144); i; i--) { const l = b.readUInt32LE(at); txs.push(b.subarray(at + 4, at + 4 + l)); at += 4 + l; } const more = b.length - at; if (![0, 32, 96, 2420, 2452].includes(more)) throw new Error('a block of a strange length');
+  for (const t of txs) if (t.length > 3700) keys.set(t.subarray(69, 101).toString('hex'), t.subarray(t.length - 3732, t.length - 2420));
+  const maker = more && more !== 2420 ? b.subarray(at, at + 32) : null, hash = b.subarray(112, 144), own = sha(b.subarray(0, 48), sha(b.subarray(148, at)), b.subarray(48, 112), ...(maker ? [maker] : []));
+  // a new signature is good for the empty blocks of the same maker before it too, so a block without one says so and the next ones are looked at
+  const words = Buffer.concat([Buffer.from('fork: I made this block '), chainId, hash]), pub = maker && keys.get(maker.toString('hex')), signed = more === 96 ? verify(null, words, createPublicKey({ key: Buffer.concat([DER, maker]), format: 'der', type: 'spki' }), b.subarray(at + 32)) : more === 2452 ? !!pub && verify(null, words, { key: createPublicKey({ key: Buffer.concat([PQ, pub]), format: 'der', type: 'spki' }), context: maker }, b.subarray(at + 32)) : true;
+  return { n: Number(b.readBigUInt64LE(0)), time: Number(b.readBigInt64LE(8)), parent: b.subarray(16, 48).toString('hex'), hash: hash.toString('hex'), maker: maker ? b58(maker) : '', safe: more >= 2420, txs, ok: own.equals(hash) && signed };
 }
 const blocksFrom = async (n, id) => { const b = Buffer.from(await (await fetch(`${C}/blocks?from=${n}`)).arrayBuffer()), out = []; for (let at = 0; at < b.length; ) { const l = b.readUInt32LE(at); out.push(open(b.subarray(at + 4, at + 4 + l), id)); at += 4 + l; } return out; };
 
 // ---- what the bad ones put in front of the page and of its worker: fetch, wrapped
 function trick({ lies, hold }) {
   const real = self.fetch.bind(self), H = async (...p) => { const n = p.reduce((a, q) => a + q.length, 0), o = new Uint8Array(n); let i = 0; for (const q of p) { o.set(q, i); i += q.length; } return new Uint8Array(await crypto.subtle.digest('SHA-256', o)); };
-  const key = () => new Promise((ok, no) => { const o = indexedDB.open('fork'); o.onerror = () => no(o.error); o.onsuccess = () => { const r = o.result.transaction('key').objectStore('key').get('me'); r.onsuccess = () => { o.result.close(); ok(r.result.priv); }; }; });
+  const key = () => new Promise((ok, no) => { const o = indexedDB.open('fork'); o.onerror = () => no(o.error); o.onsuccess = () => { const r = o.result.transaction('key').objectStore('key').get('me'); r.onsuccess = () => { o.result.close(); ok(r.result.seed); }; }; });
   self.fetch = async (u, o) => {
     const url = String(u?.url ?? u); if (!/\/c\/fork\/block$/.test(url)) return real(u, o); if (hold) return new Promise(() => {});
     let b = new Uint8Array(await new Response(o?.body ?? (await u.clone().arrayBuffer())).arrayBuffer()).slice(); const v = new DataView(b.buffer), many = v.getUint32(144, true), lie = lies.find((l) => l !== 'left' || many > 0); if (!lie) return new Promise(() => {});
     if (lie === 'sig') b[b.length - 1] ^= 1;
     else {
-      if (lie === 'state') b[80] ^= 1; else { let at = 148; for (let i = 1; i < many; i++) at += 4 + v.getUint32(at, true); v.setUint32(144, many - 1, true); const c = new Uint8Array(at + 96); c.set(b.subarray(0, at)); c.set(b.subarray(b.length - 96), at); b = c; }
-      const end = b.length - 96, hash = await H(b.slice(0, 48), await H(b.slice(148, end)), b.slice(48, 112), b.slice(end, end + 32)); b.set(hash, 112);
-      const id = Uint8Array.from((await (await real(url.replace(/\/block$/, ''))).json()).id.match(/../g), (h) => parseInt(h, 16)), words = new Uint8Array([...new TextEncoder().encode('fork: I made this block '), ...id, ...hash]); b.set(new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, await key(), words)), end + 32);
+      if (lie === 'state') b[80] ^= 1; else { let at = 148; for (let i = 1; i < many; i++) at += 4 + v.getUint32(at, true); v.setUint32(144, many - 1, true); const c = new Uint8Array(at + 2452); c.set(b.subarray(0, at)); c.set(b.subarray(b.length - 2452), at); b = c; }
+      const end = b.length - 2452, hash = await H(b.slice(0, 48), await H(b.slice(148, end)), b.slice(48, 112), b.slice(end, end + 32)); b.set(hash, 112);
+      const id = Uint8Array.from((await (await real(url.replace(/\/block$/, ''))).json()).id.match(/../g), (h) => parseInt(h, 16)), words = new Uint8Array([...new TextEncoder().encode('fork: I made this block '), ...id, ...hash]); b.set(mlDsa44.sign(words, mlDsa44.keygen(await key()).secretKey, { context: b.slice(end, end + 32) }), end + 32);
     }
     return real(url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: b });
   };
@@ -56,7 +59,7 @@ const byHand = (api) => (async () => {
 /** the way a person does it: open the page, sign in with the wallet, press the button */
 async function join(p) {
   const { page } = p; await page.goto(process.env.DRY ? `${SITE}/terms` : `${SITE}/make`, { waitUntil: 'domcontentloaded', timeout: 60000 }); if (process.env.DRY) await page.evaluate(byHand, API);
-  if (!process.env.DRY) await fetch('http://127.0.0.1:4790/set', { method: 'POST', body: JSON.stringify({ wallet: await page.evaluate(() => window.__testWallet.address()), amount: 50000 }) }); // on the stand with --burn a new wallet is empty
+  if (!process.env.DRY) await fetch('http://127.0.0.1:4790/set', { method: 'POST', body: JSON.stringify({ wallet: await page.evaluate(() => window.__testWallet.address()), amount: 50000 }) }).catch(() => {}); // on the stand with --burn a new wallet is empty
   const go = page.getByRole('button', { name: /make blocks/i }).first(), wallet = page.getByRole('button', { name: /test wallet/i }).first(), sign = page.getByRole('button', { name: /sign in|connect|holder/i }).first();
   if (!process.env.DRY) await until(async () => (await wallet.isVisible()) || (await go.isVisible()) || (await sign.isVisible()), 20000, `${p.who}: a button`);
   if (!process.env.DRY && !(await wallet.isVisible())) await (await go.isVisible() ? go : sign).click(); if (!(await page.evaluate(() => localStorage.getItem('fork-holder')))) await wallet.click({ timeout: 10000 });
@@ -75,8 +78,8 @@ try {
   const info = await json(''); if (!info.holders) throw new Error('the chain server has no holders yet'); const chainId = Buffer.from(info.id, 'hex'), H0 = info.height; listen().catch(() => {});
   const EDGE = { channel: 'msedge' }, desk = { viewport: { width: 900, height: 640 } }; edge = await chromium.launch(EDGE); phone = await webkit.launch(); say(`Edge ${edge.version()}, WebKit ${phone.version()}, block ${H0}`);
   // the visitor is a script with its own key: the pages of the apps are 3D and too heavy beside five browsers
-  const waits = [], vk = generateKeyPairSync('ed25519'), vpub = vk.publicKey.export({ type: 'spki', format: 'der' }).subarray(12); let paints = 0, playing = true, count = BigInt(Date.now()) * 1000n;
-  const act = async (app, data) => { const stamp = Buffer.alloc(32); chainId.copy(stamp, 0, 0, 24); stamp.writeBigUInt64LE(++count, 24); const m = Buffer.concat([Buffer.from([1, 0, 1, 3]), vpub, sha('fork state ' + app), sha('fork app ' + app), stamp, Buffer.from([1, 2, 2, 0, 1, data.length, ...data])]), tx = Buffer.concat([Buffer.from([1]), sign(null, m, vk.privateKey), m]).toString('base64'), w = { sent: Date.now(), tx, ms: 0, n: 0, error: '' }; waits.push(w); try { const r = await fetch(`${C}/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tx }) }), j = await r.json(); w.ms = Date.now() - w.sent; w.n = j.n ?? 0; w.error = j.error ?? ''; } catch (e) { w.error = e.message; } };
+  const waits = [], vk = person(); let paints = 0, playing = true, first = false;
+  const act = async (app, data) => { const more = first ? {} : { link: link(vk, info.id).toString('base64') }, tx = newTx(vk, info.id, place(app), data), w = { sent: Date.now(), tx, ms: 0, n: 0, error: '' }; waits.push(w); try { const r = await fetch(`${C}/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tx, ...more }) }), j = await r.json(); first ||= r.ok; w.ms = Date.now() - w.sent; w.n = j.n ?? 0; w.error = j.error ?? ''; } catch (e) { w.error = e.message; } };
   const [one, two, closer, five] = await Promise.all([browser('1 honest', edge, desk), browser('2 honest', edge, desk), browser('4 closes', edge, desk, { hold: true, lies: [] }), browser('5 phone', phone, devices['iPhone 15'])]);
   await Promise.all([join(one), join(two), join(five)]); const start = Date.now();
   const play = (async () => { await act('crown', [1]); const seen = Math.floor(Math.random() * 60); while (playing && paints < 38) { void act('wall', [2, (paints * 7) % 64, seen, paints % 8]); paints++; await nap(900 + Math.random() * 300); } })();

@@ -1,9 +1,10 @@
 // Burning for fuel, with a made-up coin on a local copy of Solana. Never touches the real Solana.
 //   surfpool start --offline --no-tui --no-studio --no-deploy -y -p 8899 -w 8900 -t 100      then: node --test chain/burn.test.mjs
 import assert from 'node:assert/strict'; import { spawn } from 'node:child_process'; import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'; import { mkdtempSync, readFileSync, rmSync } from 'node:fs'; import { createServer } from 'node:http'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { after, before, test } from 'node:test'; import { fileURLToPath } from 'node:url';
+import { person, place, tx, withLink } from './tools/quantum-kit.mjs';
 import { MEMO, TOKENS, fuelWords, readFuel, readSolana, rightBurn } from './lib/burn.mjs'; import { b58, readBlock, readTx, sha, unb58 } from './lib/bytes.mjs'; import { Engine } from './lib/engine.mjs';
 const REAL = process.env.SURFPOOL || 'http://127.0.0.1:8899'; if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(REAL)) throw new Error('Only a local copy of Solana.');
-const pause = (ms) => new Promise((r) => setTimeout(r, ms)), person = () => { const k = generateKeyPairSync('ed25519'), a = k.publicKey.export({ type: 'spki', format: 'der' }).subarray(12); return { k: k.privateKey, a, s: b58(a) }; };
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const u64 = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; }, u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; }, many = (n) => (n < 128 ? [n] : [(n & 127) | 128, n >> 7]), SYSTEM = '1'.repeat(32), COIN = 1_000_000n;
 const rpc = async (method, params, url = REAL) => { const j = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (j.error) throw new Error(`${method}: ${JSON.stringify(j.error).slice(0, 300)}`); return j.result; };
 /** steps: {program, accounts: [[address, signs, writes]], data}. The first signer pays */
@@ -31,7 +32,7 @@ const down = () => new Promise((r) => { run.on('exit', r); run.kill('SIGTERM'); 
 const call = async (path, body) => { const h = { 'content-type': 'application/json', 'x-forwarded-for': `10.0.0.${visitor++ % 250}` }, r = await fetch(base + path, body === undefined ? { headers: h } : { method: 'POST', headers: h, body: JSON.stringify(body) }); return { s: r.status, b: await r.json() }; };
 const words = (key, id = chain.id, slug = 'fork') => fuelWords(slug, id, key), tell = async (sig) => { for (let i = 0; i < 60; i++) { const r = await call('/c/fork/burn', { sig }); if (r.b.state !== 'wait') return r; await pause(200); } throw new Error('still waiting'); };
 const fuelOf = async (key) => (await call('/c/fork/fuel?key=' + key)).b, gasNow = async () => (await call('/c/fork')).b.gas, no = async (sig, say) => { const before = (await gasNow()).burned, r = await tell(sig); assert.ok(r.s >= 400, JSON.stringify(r)); assert.match(r.b.error, say); assert.equal((await gasNow()).burned, before, 'nothing was counted'); };
-const act = (p, app, data) => { const n = u64(BigInt(Date.now()) * 1000n + BigInt(count++)), m = Buffer.concat([Buffer.from([1, 0, 1, 3]), p.a, sha('fork state ' + app), sha('fork app ' + app), Buffer.from(chain.id, 'hex').subarray(0, 24), n, Buffer.from([1, 2, 2, 0, 1, data.length, ...data])]); return call('/c/fork/act', { tx: Buffer.concat([Buffer.from([1]), sign(null, m, p.k), m]).toString('base64') }); };
+const act = (p, app, data) => call('/c/fork/act', withLink({ tx: tx(p, chain.id, place(app), data) }));
 let spot = 0; const paint = (p) => { spot++; return act(p, 'wall', [2, spot % 64, (spot >> 6) % 64, 1 + (spot % 7)]); };
 const allBlocks = async () => { const o = [], h = (await call('/c/fork')).b.height; for (let n = 1; n <= h; ) { const f = Buffer.from(await (await fetch(`${base}/c/fork/blocks?from=${n}&to=${h}`)).arrayBuffer()); for (let at = 0; at < f.length; n++) { const l = f.readUInt32LE(at); o.push(f.subarray(at + 4, at + 4 + l)); at += 4 + l; } } return o; };
 

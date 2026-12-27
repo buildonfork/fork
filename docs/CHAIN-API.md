@@ -131,3 +131,13 @@ Everything reads from memory and answers at once. What is not there yet is fetch
 - `myKey(): Promise<string>` address of the key in this browser (WebCrypto Ed25519, cannot be copied out, kept in IndexedDB). `doAct(x,{app,kind,say,data}): Promise<number>` throws with a plain sentence.
 - `startChain(form): Promise<Chain>`.
 - `num, ago, clock, cut, pct`.
+
+### Quantum-safe signatures (every chain)
+
+The bytes and the rules are in `docs/QUANTUM.md`. In short:
+
+- `Info.quantum` = `{since, keys, by}`: the block of the switch (0 = from the start), how many keys the chain knows, and the address that signs for Fork's server. Missing = the chain has not changed over yet.
+- `POST /c/:slug/act` body `{tx, link?}` or only `{link}`. `link` is the `keys` action that brings the public key. It has to carry a LOWER number than the action it comes with. An act body may have 12 KB. A page that signs the old way gets 403 `Fork has new, quantum-safe signatures. Reload the page and try again.`
+- Every other signature of a person (`sig`, `proof`: starting a chain, a holder's sign in, a seat, fuel, orders) is base64 of `certificate 64 | public key 1312 | signature 2420`, the ML-DSA context is the address. Somebody who never brought a new key anywhere may still send the 64 bytes of the old one.
+- `POST /c/:slug/make` body `{key, at, sig}` does what `GET` did: the new signature is too long for an address.
+- Live line: `quantum` (the chain changed over) and `seal` `{n, seal}` (a signature that came after its block). A list of blocks leaves out signatures of empty blocks that a later block covers. `/c/:slug/block/:n` answers `seal` and `sealedBy`.

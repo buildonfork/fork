@@ -119,4 +119,4 @@ export async function signIn(w: Wallet, slug = 'fork'): Promise<Holder> {
 }
 export function signOut(): void { save(null); }
 /** sends the kept sign in once more, for a server that forgot it. When it is no good any more, it is gone and the person has to sign again */
-export async function again(slug = 'fork'): Promise<Holder> { const h = holder(); if (!h) throw new Error('Sign in with your wallet first.'); try { return await send(h, slug); } catch (e) { if ((e as { status?: number }).status === 401) save(null); throw e; } }
+export async function again(slug = 'fork'): Promise<Holder> { const h = holder(); if (!h) throw new Error('Sign in with your wallet first.'); try { /* the key of the browser may have become a new one since then, so it signs again. That needs no wallet */ return await send({ ...h, proof: await signWords(`fork: my wallet is ${h.wallet} ${h.at}`) }, slug); } catch (e) { if ((e as { status?: number }).status === 401) save(null); throw e; } }

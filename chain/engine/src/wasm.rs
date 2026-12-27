@@ -1,5 +1,5 @@
 //! What JavaScript can call. Numbers in, numbers out. See docs/CHAIN-API.md.
-use crate::{apps, chain::{Block, Chain, Wrong}};
+use crate::{apps, chain::{Block, Chain, Wrong}, quantum as q};
 use std::{cell::RefCell, collections::BTreeMap};
 
 // Nothing on a chain may depend on a random number. LiteSVM asks once, for a test wallet we don't use.
@@ -138,7 +138,7 @@ pub extern "C" fn copy(id: u32) -> u32 {
 pub unsafe extern "C" fn make(id: u32, time_ms: i64, p: *const u8, len: usize) -> u32 {
     make_for(id, time_ms, input(p, len), None)
 }
-/// like `make`, for a browser: the bytes start with its key. The last 64 bytes of the block are left empty for its signature
+/// like `make`, for a browser: the bytes start with its key. The end of the block is left empty for its signature: 2,420 bytes, or 64 on a chain that has not switched
 /// # Safety
 /// `p` and `len` must be memory from `take`
 #[no_mangle]
@@ -259,6 +259,46 @@ pub unsafe extern "C" fn fuel(id: u32, p: *const u8, len: usize) -> u32 {
         a.out = d;
         0
     })
+}
+/// How it stands with the quantum-safe signatures: first block u64, blocks that wait for one u32, keys u32, Fork's address 32. 1 = not yet
+#[no_mangle]
+pub extern "C" fn quantum(id: u32) -> u32 {
+    all(|a| {
+        let Some(d) = a.chains.get(&id).and_then(|c| c.quantum()) else { return 1 };
+        a.out = d;
+        0
+    })
+}
+/// The signature of the newest block, when it comes after it. 0 = now no block waits for one
+/// # Safety
+/// `p` and `len` must be memory from `take`
+#[no_mangle]
+pub unsafe extern "C" fn finish(id: u32, p: *const u8, len: usize) -> u32 {
+    let signature = input(p, len);
+    all(|a| !a.chains.get_mut(&id).is_some_and(|c| c.finish(signature)) as u32)
+}
+/// the quantum-safe key of an address (32 bytes). 1 = it has none on this chain
+/// # Safety
+/// `p` and `len` must be memory from `take`
+#[no_mangle]
+pub unsafe extern "C" fn key(id: u32, p: *const u8, len: usize) -> u32 {
+    let address = <[u8; 32]>::try_from(input(p, len));
+    all(|a| {
+        let Some(d) = a.chains.get(&id).zip(address.ok()).and_then(|(c, k)| c.key(&k)) else { return 1 };
+        a.out = d;
+        0
+    })
+}
+/// public key 1312, signature 2420, address 32, message: 1 = the signature is right
+/// # Safety
+/// `p` and `len` must be memory from `take`
+#[no_mangle]
+pub unsafe extern "C" fn proves(p: *const u8, len: usize) -> u32 {
+    let b = input(p, len);
+    let Some((key, b)) = b.split_at_checked(q::KEY) else { return 0 };
+    let Some((signature, b)) = b.split_at_checked(q::SIGNATURE) else { return 0 };
+    let Some((address, message)) = b.split_first_chunk::<32>() else { return 0 };
+    q::verify(key, signature, address, message) as u32
 }
 fn split(b: &[u8]) -> Option<Vec<&[u8]>> {
     let (mut at, mut v) = (0usize, vec![]);

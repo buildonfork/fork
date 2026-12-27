@@ -4,7 +4,7 @@ export type Said = 'none' | 'agree' | 'wait' | 'differ';
 /** a fork shares the old blocks with its parent, and the parent knows about them */
 const owner = (x: Chain, n: number): Chain | undefined => (x.parent && n <= x.parent.block ? (() => { const p = chain(x.parent.slug); return p && owner(p, n); })() : x);
 export function engines(x: Chain, b: Pick<SBlock, 'n' | 'txs'>): Said {
-  if (!b.txs.some((t) => t.kind !== 'fuel' && t.kind !== 'apps')) return 'none'; const e = owner(x, b.n)?.engines;
+  if (!b.txs.some((t) => t.kind !== 'fuel' && t.kind !== 'apps' && t.kind !== 'keys')) return 'none'; const e = owner(x, b.n)?.engines;
   return e?.bad?.n === b.n ? 'differ' : e && b.n <= e.upTo ? 'agree' : 'wait';
 }
 const SHORT: Record<Said, string> = { none: '', agree: 'Both engines agree', wait: 'Waiting for the second engine', differ: 'The engines differ' };

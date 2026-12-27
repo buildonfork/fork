@@ -16,7 +16,7 @@ export function unb58(t: string): Uint8Array | null { const d: number[] = []; fo
 
 // ---- actions
 /** the apps a chain really has. The names are fixed: the addresses are made from them */
-export const KINDS = ['crown', 'wall', 'names', 'vote', 'fuel', 'apps'] as const; export type Kind = (typeof KINDS)[number];
+export const KINDS = ['crown', 'wall', 'names', 'vote', 'fuel', 'apps', 'keys'] as const; export type Kind = (typeof KINDS)[number];
 /** new: an action in an app that came in through a block. Its addresses are made from the app id */
 export type AnyKind = Kind | 'new';
 export type Data = Record<string, string | number>;
@@ -32,6 +32,7 @@ const kindOf = (p: Uint8Array) => { if (!KEYS.size) for (const k of KINDS) KEYS.
 const u64 = (v: string | number) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); return b; }, sized = (t: string | number, n: number) => { const b = unb58(String(t)); if (b?.length !== n) throw new Error('This is not the right length.'); return b; };
 /** what an app is told */
 export function instruction(k: AnyKind, d: Data): Uint8Array {
+  if (k === 'keys') return Uint8Array.of(d.switch ? 11 : 10);
   if (k === 'new') { const h = String(d.hex), q = fromHex(h); if (!isHex(h, q.length) || q.length < 1 || q.length > 127) throw new Error('An action has 1 to 127 bytes.'); return q; }
   if (k === 'apps') {
     if (!d.add) return join(Uint8Array.of(9), whole(d.id), Uint8Array.of(Number(d.pause)));
@@ -66,13 +67,14 @@ export function message(chainId: Uint8Array, from: Uint8Array, count: bigint, k:
   return join(Uint8Array.of(1, 0, 1, 3), from, k === 'new' ? fromHex(appState(toHex(whole(d.id)))) : stateOf(k), k === 'new' ? fromHex(appProgram(String(d.id))) : programOf(k), once, Uint8Array.of(1, 2, 2, 0, 1, data.length), data);
 }
 export const signed = (sig: Uint8Array, msg: Uint8Array) => join(Uint8Array.of(1), sig, msg);
-export type Act = { sig: Uint8Array; from: Uint8Array; kind: AnyKind; data: Data };
+export type Act = { /** the signature. With a quantum-safe one this is a fingerprint of what was signed: the signature itself is too long for a name */ sig: Uint8Array; from: Uint8Array; kind: AnyKind; data: Data; /** it has a quantum-safe signature */ safe: boolean; /** the new key this action brings to the chain */ pub?: Uint8Array };
+const KEY = 1312, SEAL = 2420;
 /** a signed transaction, read back. null if it is not one of ours. An address we do not know is a new app: {program (its address), hex} */
 export function readAct(t: Uint8Array): Act | null {
   if (t[0] !== 1 || t[65] !== 1 || t[68] !== 3 || t.length < 203) return null; const kind: AnyKind = kindOf(t.subarray(133, 165)) ?? 'new';
-  let i = 197; if (t[i++] !== 1) return null; i++; i += t[i] + 1; const n = t[i++], q = t.subarray(i, i + n); if (q.length !== n) return null;
-  const data: Data | null = kind === 'new' ? (n > 0 && n < 128 && i + n === t.length ? { program: toHex(t.subarray(133, 165)), hex: toHex(q) } : null) : kind === 'apps' ? readApps(q) : kind === 'vote' ? readVote(q) : kind === 'fuel' ? readFuel(q) : kind === 'crown' ? { take: 1 } : kind === 'wall' ? { x: q[1], y: q[2], c: q[3] } : { name: dec.decode(q.subarray(1)) }; if (!data) return null;
-  return { sig: t.slice(1, 65), from: t.slice(69, 101), kind, data };
+  let i = 197; if (t[i++] !== 1) return null; i++; i += t[i] + 1; const n = t[i++], q = t.subarray(i, i + n), end = i + n, rest = t.length - end; if (q.length !== n || (rest && rest !== SEAL && rest !== KEY + SEAL)) return null;
+  const data: Data | null = kind === 'new' ? (n > 0 && n < 128 ? { program: toHex(t.subarray(133, 165)), hex: toHex(q) } : null) : kind === 'keys' ? (n === 1 && rest === KEY + SEAL && (q[0] === 10 || q[0] === 11) ? { key: toHex(sha256Bytes(t.subarray(end, end + KEY))), switch: q[0] === 11 ? 1 : 0 } : null) : kind === 'apps' ? readApps(q) : kind === 'vote' ? readVote(q) : kind === 'fuel' ? readFuel(q) : kind === 'crown' ? { take: 1 } : kind === 'wall' ? { x: q[1], y: q[2], c: q[3] } : { name: dec.decode(q.subarray(1)) }; if (!data) return null;
+  return { sig: rest ? sha256Bytes(t.subarray(65, end)) : t.slice(1, 65), from: t.slice(69, 101), kind, data, safe: rest > 0, ...(rest > SEAL && { pub: t.slice(end, end + KEY) }) };
 }
 
 // ---- the card of a new app
@@ -93,13 +95,13 @@ export function readCard(b: Uint8Array): Card | null {
 }
 
 // ---- blocks
-export type Raw = { n: number; time: number; parent: string; receipts: string; state: string; hash: string; txs: Uint8Array[]; raw: Uint8Array; /** the address of the browser that made it, '' = Fork's server */ maker: string; /** the hash in the block is really the hash of what is in it */ ok: boolean };
+export type Raw = { n: number; time: number; parent: string; receipts: string; state: string; hash: string; txs: Uint8Array[]; raw: Uint8Array; /** the address of the browser that made it, '' = Fork's server */ maker: string; /** its signature: 'new' = quantum-safe, 'old', or '' = none in this block. On a quantum-safe chain a later block of the same maker signs for it */ seal: 'new' | 'old' | ''; /** the hash in the block is really the hash of what is in it */ ok: boolean };
 export function readBlock(raw: Uint8Array): Raw {
   if (raw.length < 148) throw new Error('This block is too short.'); const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), txs: Uint8Array[] = [], many = v.getUint32(144, true); let i = 148;
   for (let k = 0; k < many; k++) { if (i + 4 > raw.length) throw new Error('This block is cut off.'); const len = v.getUint32(i, true); if (i + 4 + len > raw.length) throw new Error('This block is cut off.'); txs.push(raw.subarray(i + 4, i + 4 + len)); i += 4 + len; }
-  // 96 more bytes: the key of the browser that made it, and its signature. The key is part of the hash
-  const by = raw.length - i === 96 ? raw.slice(i, i + 32) : new Uint8Array(0), own = sha256Bytes(raw.subarray(0, 48), sha256Bytes(raw.subarray(148, i)), raw.subarray(48, 112), by), hash = raw.subarray(112, 144);
-  return { n: Number(v.getBigUint64(0, true)), time: Number(v.getBigInt64(8, true)), parent: toHex(raw.subarray(16, 48)), receipts: toHex(raw.subarray(48, 80)), state: toHex(raw.subarray(80, 112)), hash: toHex(hash), txs, raw, maker: by.length ? b58(by) : '', ok: (i === raw.length || by.length === 32) && same(own, hash) };
+  // what is left: the address of the browser that made it, and a signature, 64 bytes or 2,420. The address is part of the hash
+  const left = raw.length - i, by = left === 32 || left === 96 || left === 32 + SEAL ? raw.slice(i, i + 32) : new Uint8Array(0), own = sha256Bytes(raw.subarray(0, 48), sha256Bytes(raw.subarray(148, i)), raw.subarray(48, 112), by), hash = raw.subarray(112, 144);
+  return { n: Number(v.getBigUint64(0, true)), time: Number(v.getBigInt64(8, true)), parent: toHex(raw.subarray(16, 48)), receipts: toHex(raw.subarray(48, 80)), state: toHex(raw.subarray(80, 112)), hash: toHex(hash), txs, raw, maker: by.length ? b58(by) : '', seal: left >= SEAL ? 'new' : left === 96 ? 'old' : '', ok: (left === 0 || left === SEAL || by.length === 32) && same(own, hash) };
 }
 /** many blocks in one answer: each with its length in front */
 export function* readBlocks(all: Uint8Array): Generator<Raw> { const v = new DataView(all.buffer, all.byteOffset, all.byteLength); for (let i = 0; i + 4 <= all.length; ) { const len = v.getUint32(i, true); yield readBlock(all.slice(i + 4, i + 4 + len)); i += 4 + len; } }

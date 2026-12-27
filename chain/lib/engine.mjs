@@ -16,7 +16,7 @@ export class Engine {
   copy(id) { const n = this.x.copy(id); if (!n) throw new Error(`The engine could not copy a chain. ${this.#err()}`); return n; }
   drop(id) { this.x.drop_chain(id); }
   chainId(id) { this.x.chain_id(id); return this.#out(); }
-  /** makes the next block. Answers the block and one result per action. With a maker (32 bytes) the last 64 bytes are left empty for its signature */
+  /** makes the next block. Answers the block and one result per action. The place of its signature is left empty: the last 2,420 bytes, or 64 when a browser makes it on a chain that has not switched */
   make(id, time, txs, maker = null) {
     const parts = maker ? [maker] : []; for (const t of txs) { const l = Buffer.alloc(4); l.writeUInt32LE(t.length); parts.push(l, t); }
     const r = this.#with(Buffer.concat(parts), (p, n) => (maker ? this.x.make_by : this.x.make)(id, BigInt(time), p, n)), block = this.#out(), why = () => { this.x.why(); return JSON.parse(this.#out().toString('utf8')); };
@@ -24,6 +24,12 @@ export class Engine {
   }
   /** the fuel of a key (32 bytes), in base units of the coin. null = this chain has no gas */
   fuel(id, key) { if (this.#with(key, (p, n) => this.x.fuel(id, p, n))) return null; const b = this.#out(); return { price: b.readBigUInt64LE(32), total: b.readBigUInt64LE(40), left: b.readBigUInt64LE(56) }; }
+  /** the new signatures: since which block, how many blocks at the end wait for one, how many people have a key, and the address that signs for Fork's server. null = not yet */
+  quantum(id) { if (this.x.quantum(id)) return null; const b = this.#out(); return { since: Number(b.readBigUInt64LE(0)), open: b.readUInt32LE(8), keys: b.readUInt32LE(12), guard: b.subarray(16, 48) }; }
+  /** the new public key of an address on this chain. null = it has none */
+  key(id, address) { return this.#with(address, (p, n) => this.x.key(id, p, n)) ? null : this.#out(); }
+  /** the signature of the newest block, when it comes after it. true = no block waits for one */
+  finish(id, seal) { return this.#with(seal, (p, n) => this.x.finish(id, p, n)) === 0; }
   /** does a block again. 0 = right */
   check(id, block) {
     for (let last = ''; ;) {

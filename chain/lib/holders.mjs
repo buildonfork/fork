@@ -1,6 +1,6 @@
 import { createPrivateKey, createPublicKey, randomBytes, sign } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs'; import { join } from 'node:path';
-import { sha, signed, unb58 } from './bytes.mjs'; import { Say } from './rules.mjs';
+import { sha, signed, unb58 } from './bytes.mjs'; import { said } from './quantum.mjs'; import { Say } from './rules.mjs';
 /** free public addresses that answer without a key. SOLANA_RPC replaces them */
 export const RPC = ['https://api.mainnet-beta.solana.com', 'https://api.mainnet.solana.com'];
 const WEEK = 7 * 864e5, EARLY = 5 * 60e3, HOUR = 36e5, KEEP = 60e3, WAIT = 6000, AT_ONCE = 4, LINE = 200, REST = 10e3, MANY = 20000;
@@ -34,7 +34,7 @@ export class Holders {
     const { wallet, key, at, sig, proof } = body ?? {}, w = address(wallet), k = address(key), now = Date.now();
     if (!w) throw new Say('The wallet address is not right.'); if (!k) throw new Say('The key of this browser is not right.'); if (!Number.isSafeInteger(at) || at < 0) throw new Say('The time of the sign in is not right.');
     if (at > now + EARLY) throw new Say('The clock of your device is ahead. Set it right and sign in again.'); if (at <= now - WEEK) throw new Say('Your sign in is older than 7 days. Sign in again.', 401);
-    if (!fits(w, holderWords(wallet, key, at), sig)) throw new Say('The signature of the wallet does not fit. Sign in again.'); if (!fits(k, proofWords(wallet, at), proof)) throw new Say('The signature of this browser does not fit. Sign in again.');
+    if (!fits(w, holderWords(wallet, key, at), sig)) throw new Say('The signature of the wallet does not fit. Sign in again.'); if (!said(k, proofWords(wallet, at), proof)) throw new Say('The signature of this browser does not fit. Sign in again.');
     const b = await this.balance(wallet); if (!b.enough) { this.#forget(wallet); throw new Say(`You need at least ${this.min.toLocaleString('en-US')} $FORK. This wallet holds ${b.amount.toLocaleString('en-US')}. If you just bought some, try again in a minute.`, 403); }
     const p = { wallet, tag: this.tag(wallet), amount: b.amount, until: at + WEEK, seen: b.at }; if (this.passes.size >= MANY) this.#sweep(); this.passes.delete(key); this.passes.set(key, p);
     return { tag: p.tag, amount: p.amount, until: p.until };

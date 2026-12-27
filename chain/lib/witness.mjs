@@ -96,7 +96,7 @@ export class Witness {
     if (w.from) { if (b.n < w.from.upTo) return; if (b.hash !== w.from.hash) { w.lost = true; w.from = null; this.notes.delete(c.slug); return this.log('SECOND ENGINE: other blocks than last time, it begins again at the next start:', c.slug); } Object.assign(w, { upTo: b.n, hash: b.hash, actions: w.from.actions, from: null }); return this.base(w); }
     if (w.bad || !this.on) return; const acts = [], apps = new Map(); let ran = 0;
     for (const { tx, want } of tried ?? b.txs.map((t) => ({ tx: t, want: '' }))) {
-      const t = readTx(tx, c.programs); if (!t && !want) throw new Error('there is an action in it that cannot be read'); if (!t || (want && !byApp(want, t.app))) continue; if (t.app === 'fuel' || t.app === 'apps') { if (!want) acts.push({ name: t.app }); continue; }
+      const t = readTx(tx, c.programs); if (!t && !want) throw new Error('there is an action in it that cannot be read'); if (!t || (want && !byApp(want, t.app))) continue; if (t.app === 'fuel' || t.app === 'apps' || t.app === 'keys') { if (!want) acts.push({ name: t.app }); continue; }
       const k = t.app === 'new' ? t.id : t.app; apps.set(k, this.app(w, k)); acts.push({ app: k, signer: Buffer.from(t.signer), data: Buffer.from(t.data), want }); if (!want) ran++;
     }
     if (!acts.length) { if (w.waiting) w.last.end = { n: b.n, hash: b.hash }; else { w.upTo = b.n; w.hash = b.hash; } return; }

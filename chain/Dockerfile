@@ -13,8 +13,8 @@ RUN for f in fd_numa_node_cnt fd_numa_cpu_cnt fd_numa_node_idx fd_shmem_private_
 RUN make MACHINE=linux_gcc_x86_64 BUILDDIR1=fork -j"$(nproc)" fork_witness > /tmp/log 2>&1 || { grep -nE "error|Error|undefined" /tmp/log | head -40; tail -30 /tmp/log; exit 1; }
 RUN mkdir /out && cp build/fork/unit-test/fork_witness /out/ && strip /out/fork_witness && cp LICENSE NOTICE /out/ && ls -la /out && ldd /out/fork_witness && sha256sum /out/fork_witness
 
-# Then the chain server
-FROM node:22-trixie-slim
+# Then the chain server. Node 24 is the first one that can make ML-DSA signatures
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 COPY --from=firedancer /out /firedancer
 ENV NODE_ENV=production HOST=0.0.0.0 DATA_DIR=/data TRUST_PROXY=1 RUN_AS=1000
 WORKDIR /app

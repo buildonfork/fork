@@ -4,7 +4,7 @@ export const CHAIN_URL = (process.env.NEXT_PUBLIC_CHAIN_URL || 'http://127.0.0.1
 export type Wrong = { /** the block */ n: number; /** the number the engine gives, 1 to 9. 9: a file of a new app is missing or is not the right one, say names which */ code: number; say: string };
 /** n: the block, on the chain called slug (first the line it left, then its own). checked: how many are done. of: how many there are in all */
 export type Progress = { n: number; of: number; checked: number; slug: string; ok: boolean; hash: string; /** for this one block */ ms: number; wrong?: Wrong };
-export type Result = { ok: boolean; checked: number; wrong?: Wrong; ms: number; /** sha256 of the engine file this browser ran */ engineHash: string; /** new apps whose files were compared with their fingerprints */ apps: AppFiles };
+export type Result = { ok: boolean; checked: number; wrong?: Wrong; ms: number; /** sha256 of the engine file this browser ran */ engineHash: string; /** the quantum-safe signatures it found: since which block, and how many keys. null: this chain has none */ quantum?: { since: number; keys: number } | null; /** new apps whose files were compared with their fingerprints */ apps: AppFiles };
 /** names: the apps. files: how many files in all (program, card, page, source text). gone: apps whose card was removed together with the post in it, so only their program could be compared */
 export type AppFiles = { names: string[]; files: number; gone: string[] };
 export type CheckOptions = {

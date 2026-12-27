@@ -1,4 +1,4 @@
-import { signed, unb58 } from './bytes.mjs';
+import { unb58 } from './bytes.mjs'; import { said } from './quantum.mjs';
 /** a plain sentence for the person, with the right number for the machine */
 export class Say extends Error { constructor(text, code = 400) { super(text); this.code = code; } }
 /** the site and the server use these words themselves */
@@ -44,7 +44,7 @@ export function newChain(o) {
   const { blockTime, free, pic } = pace(o);
   if (typeof o.by !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(o.by) || unb58(o.by)?.length !== 32) throw new Say('The address of the starter is not right.');
   // the starter signs the words that make the chain, so nobody can start one in somebody else's name
-  if (typeof o.sig !== 'string' || o.sig.length > 100 || !signed({ message: startWords(slug, o.name ?? '', o.message ?? '', o.by), signer: unb58(o.by), sig: Buffer.from(o.sig, 'base64') })) throw new Say('The signature of the starter does not fit. Load the page again and try once more.');
+  if (!said(unb58(o.by), startWords(slug, o.name ?? '', o.message ?? '', o.by), o.sig)) throw new Say('The signature of the starter does not fit. Load the page again and try once more.');
   let parent = null; if (o.parent != null) { const p = o.parent; if (typeof p !== 'object' || typeof p.slug !== 'string' || (p.block != null && !whole(p.block, 1, 2 ** 40))) throw new Say('Say which chain to fork, and at which block.'); parent = { slug: p.slug, block: p.block ?? null }; }
   return { slug, name, ticker, message, about, blockTime, free, pic, links, by: o.by, parent };
 }

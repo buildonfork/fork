@@ -12,6 +12,7 @@
     "types": "tsc --noEmit"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.8.1",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",

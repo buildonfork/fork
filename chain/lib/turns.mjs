@@ -1,10 +1,10 @@
 // $FORK holders make the blocks: who sits in the ring, whose turn it is, and what happens to a block that is handed in. See docs/HOLDERS.md.
-import { b58, readHanded, sameHash, sealed } from './bytes.mjs';
+import { b58, readHanded, sameHash } from './bytes.mjs';
 import { Say } from './rules.mjs';
 
 const E = process.env, TURN = Number(E.TURN_MS || 1500), /** out for this long after a wrong block */ OUT = Number(E.OUT_MS || 600000), RECHECK = Number(E.RECHECK_MS || 600000);
 const /** no action for this long: slower */ QUIET = Number(E.QUIET_MS || 600000), SLOW = Number(E.SLOW_MS || 10000);
-const TRIES = 3, LATES = 3, AHEAD = 2000, MAX_SEATS = 500, MAX_SEATS_IP = 3, KEEP = 20, /** actions in one turn: a phone has to do them in time, and the server does them again */ MOST = 60;
+const TRIES = 3, LATES = 3, AHEAD = 2000, MAX_SEATS = 500, MAX_SEATS_IP = 3, KEEP = 20, /** actions in one turn, and bytes of them: a phone has to get and do them in time, and the server does them again */ MOST = 60, ROOM = 90000;
 
 export class Turns {
   /** `chain` gives and takes the actions and saves the blocks, `holders` knows who holds enough */
@@ -58,9 +58,9 @@ export class Turns {
   /** a new block is due. false = nobody is here, the server makes it */
   start() { this.tried.clear(); return this.next(); }
   next() {
-    /* a block that adds or pauses an app is only made by Fork's server */ const seat = this.tried.size < TRIES && !this.chain.queue.some((q) => q.alone) ? this.ring.find((s) => !this.tried.has(s.wallet)) : null; if (!seat) return false;
+    /* a block that adds or pauses an app is only made by Fork's server */ const seat = this.tried.size < TRIES && !this.chain.needsKey && !this.chain.queue.some((q) => q.alone) ? this.ring.find((s) => !this.tried.has(s.wallet)) : null; if (!seat) return false;
     this.ring.splice(this.ring.indexOf(seat), 1); this.ring.push(seat); this.tried.add(seat.wallet);
-    const c = this.chain, txs = c.takeActions(MOST).map((q) => q.tx), n = c.height + 1;
+    const c = this.chain, txs = c.takeActions(MOST, ROOM).map((q) => q.tx), n = c.height + 1;
     this.turn = { n, seat, txs, timer: setTimeout(() => this.late(seat), TURN) };
     this.say(seat, 'turn', { n, parent: c.hash, after: c.lastTime, now: Date.now(), ms: TURN, actions: txs.map((t) => t.toString('base64')) });
     c.tell('turn', { n, key: seat.key, name: this.name(seat.key) }); return true;
@@ -74,16 +74,18 @@ export class Turns {
   end() { clearTimeout(this.turn?.timer); this.turn = null; }
   /** a block is in the file. The thrown turns for it now know who made it instead */
   done(b) { if (this.open.length) { this.thrown = [...this.open.splice(0).map((e) => ({ ...e, by: b.maker })), ...this.thrown].slice(0, KEEP); } }
+  /** the chain changed over: a browser with the old page can only make old signatures */
+  clear(why) { for (const s of [...this.ring]) this.leave(s, why, 0); }
   /** the server stops or starts again */
   stop() { this.over = true; this.end(); for (const s of this.ring.splice(0)) s.res.end(); }
 
   /** a browser hands in a block. Answers its number, or throws the reason */
   hand(raw, who) {
-    const c = this.chain, b = readHanded(raw), t = this.turn; if (!b) throw new Say('This is not a block that a browser can hand in.');
+    const c = this.chain, b = readHanded(raw, !!this.chain.q), t = this.turn; if (!b) throw new Say('This is not a block that a browser can hand in.');
     if (b.n <= c.height) throw new Say('This turn is over. That block is already made.', 409);
     if (!t || t.seat.key !== b58(b.maker)) throw new Say('It is not your turn.', 409);
     // keys are public, so a block without a right signature could come from anybody. Nobody loses their turn because of a stranger
-    const proven = sameHash(b, raw) && sealed(b, c.chainId); if (!proven && who !== t.seat.who) throw new Say('The signature of the maker is wrong.');
+    const proven = sameHash(b, raw) && c.provenBy(b); if (!proven && who !== t.seat.who) throw new Say('The signature of the maker is wrong.');
     const { why, clock, results } = this.judge(b, raw, t, proven);
     // a clock that is a little off is no lie: the turn is gone, the seat is not
     if (clock) { this.late(t.seat, why); throw new Say(why); }

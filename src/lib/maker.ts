@@ -1,6 +1,6 @@
 'use client';
 import { useSyncExternalStore } from 'react';
-import { ask, begin, chain, hear, watch } from './chains'; import { CHAIN_URL } from './config'; import { again, holder, onHolder, signOut } from './holder'; import { theKey } from './key';
+import { ask, begin, bringKey, chain, hear, openChain, watch } from './chains'; import { CHAIN_URL } from './config'; import { again, holder, onHolder, signOut } from './holder'; import { theKey } from './key';
 /** Making blocks in this browser. The work is in public/maker-worker.js; this file starts it, keeps what it says, and belongs to the tab, so it goes on when the page changes. */
 export type MakerState = { on: boolean; step: 'off' | 'engine' | 'blocks' | 'wait' | 'turn' | 'out'; done: number; of: number; /** newest block this browser checked */ n: number; checked: number; /** blocks since it was started */ made: number; lastMade: number; online: number; say: string; wrong?: { n: number; say: string } };
 export type Makers = { min: number; mint: string; online: { key: string; name: string; made: number; since: number }[]; turn: { n: number; key: string; name: string; tries: number } | null; thrown: { n: number; key: string; name: string; why: string; time: number; by: string }[]; top: { key: string; name: string; made: number }[]; holders: number; fork: number };
@@ -23,6 +23,8 @@ export async function startMaking(slug = 'fork'): Promise<void> {
   if (state.on) return; if (!holder()) throw new Error('Sign in with your wallet first.'); const mine = ++run; set({ ...OFF, on: true, step: 'engine', say: 'Loading the engine.' });
   try {
     const key = await theKey(); if (mine !== run) return; if (holder()?.key !== key.address) throw new Error('Sign in with your wallet first.');
+    // the chain has to know the quantum-safe key before it signs a block
+    await bringKey(await openChain(slug)); if (mine !== run) return;
     const w = (worker = new Worker('/maker-worker.js')), here = () => worker === w; w.onerror = (e) => { e.preventDefault(); if (here()) end({ say: 'Making blocks could not start in this browser.' }); };
     w.onmessage = async ({ data }) => {
       if (!here()) return; const { again: more, stop, ask: person, ...d } = data as Partial<MakerState> & { again?: boolean; stop?: boolean; ask?: boolean };
@@ -31,8 +33,7 @@ export async function startMaking(slug = 'fork'): Promise<void> {
       for (;;) try { await again(slug); if (here()) w.postMessage({ go: true }); return; } catch (e) { if (!here()) return; const say = (e as Error).message, s = (e as { status?: number }).status; if (s === 401 || s === 403 || !holder()) return end({ say }); set({ say }); await new Promise((ok) => setTimeout(ok, 5000)); if (!here()) return; }
     };
     unwatch = onHolder(() => { if (here() && !holder()) end({ say: 'Sign in with your wallet again to make blocks.' }); }); document.addEventListener('visibilitychange', back); window.addEventListener('pageshow', back); void awake();
-    // the key is handed over as it is: it can sign there too, and nobody can read it out
-    w.postMessage({ slug, base: CHAIN_URL, key: { address: key.address, priv: key.priv } });
+    w.postMessage({ slug, base: CHAIN_URL, key });
   } catch (e) { if (mine === run) end({ say: '' }); throw e; }
 }
 export function stopMaking(): void { if (state.on) end({ say: '' }); }

@@ -18,6 +18,7 @@ solana-bpf-loader-program = { version = "=4.3.2", features = ["agave-unstable-ap
 solana-clock = "3"
 solana-instruction-error = "2"
 solana-message = "4"
+solana-ml-dsa = "=0.1.0"
 solana-program-runtime = { version = "=4.3.2", features = ["agave-unstable-api"] }
 solana-sdk-ids = "3"
 solana-signature = { version = "3", features = ["verify"] }

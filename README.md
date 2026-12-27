@@ -11,7 +11,7 @@ The coin stays on Solana. Its chain is where people do things together: take a c
 ## How it works
 
 1. You launch a coin on Raydium LaunchLab with your own wallet. Fork's server sees it on Solana and starts a chain for it. You can also start a chain without a coin.
-2. Everything people do is a signed action. It has the format of a normal Solana transaction.
+2. Everything people do is a signed action. It has the message of a normal Solana transaction, and since block 73,345 of the chain `fork` a quantum-safe signature (ML-DSA-44, FIPS 204). Every new block has one too, and the page of each chain shows since which block. Only the chains have it: the coins are on Solana, with Solana's signatures. It is not audited. How it works: [docs/QUANTUM.md](docs/QUANTUM.md).
 3. The blocks run on one file, `chain/engine.wasm`. It uses Solana's open source engine (Agave, Apache 2.0), with small changes so that a browser gives the same answer as a server.
 4. The server (`chain/server.mjs`) makes the blocks, keeps them on disk and hands them out.
 5. On the chain `fork`, people who hold $FORK make blocks in their browser. The server hands out the turns and checks every block.
@@ -24,7 +24,7 @@ The coin stays on Solana. Its chain is where people do things together: take a c
 
 ## Run it on your computer
 
-You need Node.js 22.13 or newer, 24 or 26. It was tested with Node 26 on a Mac.
+You need Node.js 24.8 or newer. It was tested with Node 26 on a Mac and Node 24 on Linux.
 
 ```
 npm ci
@@ -50,7 +50,7 @@ Tests:
 ```
 npx tsc --noEmit
 npx vitest run
-cd chain && node --test server.test.mjs holders.test.mjs builds.test.mjs witness.test.mjs
+cd chain && node --test server.test.mjs quantum.test.mjs holders.test.mjs builds.test.mjs witness.test.mjs
 ```
 
 A few tests in `tests/` need a local copy of Solana (surfpool) or a running test server. They are skipped without it.
@@ -60,7 +60,7 @@ A few tests in `tests/` need a local copy of Solana (surfpool) or a running test
 The SHA-256 of `chain/engine.wasm` in this repository is
 
 ```
-dc779cd8afc1ff100687af78ac88faec350bbac19e541a6ba0924eefa08c19a2
+de495030028eab79ec7c6ee175fa8097f2264e637a1b17a49d39e417bc420507
 ```
 
 Check it with `shasum -a 256 chain/engine.wasm`. The live server names its own at https://chain.buildonfork.com/health, under `engine`.
@@ -92,7 +92,7 @@ Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes fo
 - Nothing on a Fork chain has a price, and no real coin ever moves onto one. A coin on Solana can lose all its value, and burned coins are gone forever.
 - The questions in `chain/lib/quiz.json` are samples. The live site uses others.
 
-More: [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md), [docs/PAIRS.md](docs/PAIRS.md).
+More: [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md), [docs/PAIRS.md](docs/PAIRS.md), [docs/QUANTUM.md](docs/QUANTUM.md).
 
 ## License
 
