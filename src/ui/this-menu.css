@@ -1,0 +1,4 @@
+/* one more entry in the header: on narrow screens the switch keeps only its picture, its name stays for screen readers */
+@media(min-width:1081px) and (max-width:1330px){.head:has(.nav a[href="/this"]) .sc-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.head .nav:has(a[href="/this"]) a{padding-inline:6px}}
+/* and the short sentence beside the switch hangs under the header a little longer, there is no room for it in the line */
+@media(min-width:1420px) and (max-width:1620px){.head:has(.nav a[href="/this"]) .sc-hint{position:absolute;right:0;top:calc(50% + var(--head)/2);margin:0;padding:0 10px;border:0;height:24px;line-height:24px;font-size:13px;font-weight:500;background:var(--ink);color:var(--on);border-radius:0 0 2px 2px;animation-name:sc-down;--on:var(--on-ink);--on2:#55534C;--soft:#55534C}.head:has(.nav a[href="/this"]) .sc-hint[data-down]{visibility:hidden}}

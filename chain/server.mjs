@@ -1,22 +1,27 @@
 // Makes the blocks of every chain with engine.wasm, keeps them on disk and hands them out. No packages.
 import { createServer } from 'node:http';
-import { chownSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { chownSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { gzip, gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { Engine, WRONG } from './lib/engine.mjs';
 import { b58, readBlock, readTx, sha, signed, signerOf, unb58 } from './lib/bytes.mjs';
 import { Limit, Say, newChain, posing, rude } from './lib/rules.mjs';
-import { Store } from './lib/store.mjs';
+import { breath, Store } from './lib/store.mjs';
 import { Holders, RPC } from './lib/holders.mjs';
 import { Turns } from './lib/turns.mjs';
 import { Votes, checkVote, openTx } from './lib/votes.mjs';
 import { Coins, address, readCoin } from './lib/coin.mjs';
 import { Splits } from './lib/split.mjs';
 import { Market } from './lib/market.mjs';
-import { Files } from './lib/files.mjs';
+import { Files, readApp } from './lib/files.mjs';
 import { BALLOT, Builds, aboutApp, checkBallot, placeOf } from './lib/builds.mjs';
 import { KEEPERS } from './lib/keepers.mjs';
+import { CheckUp } from './lib/checkup.mjs'; import { Tweets, postIdOf } from './lib/tweets.mjs';
+import { Spend } from './lib/spend.mjs';
+import { X } from './lib/x.mjs';
+import { Thinker } from './lib/think.mjs';
+import { Bot } from './lib/bot.mjs';
 import { NODES as ASK, PLACES, Solana, addTx, fuelWords, gasTx, readFuel, rightBurn } from './lib/burn.mjs';
 
 const E = process.env, HERE = fileURLToPath(new URL('.', import.meta.url)), DATA = E.DATA_DIR || join(HERE, 'data'), PORT = Number(E.PORT ?? 4700), HOST = E.HOST || '127.0.0.1', PROXY = E.TRUST_PROXY === '1';
@@ -47,6 +52,19 @@ const market = E.PRICES === '0' ? null : new Market({ dir: join(DATA, '.fork', '
 /** the way of new apps. Without it no app comes in, but every chain goes on */
 const builds = openBuilds(); if (builds) setInterval(() => { try { builds.tick(); } catch (e) { if (e instanceof WebAssembly.RuntimeError) return void restart(e); log('builds', e); } }, 1000).unref();
 function openBuilds() { if (!holders || !BUILD_CHAINS.size) return null; try { return new Builds({ dir: join(DATA, 'builds'), own: join(DATA, '.fork'), out: OUT, files, holders, keepers: KEEPERS, on: BUILD_CHAINS, chain: (slug) => chains.get(slug), chains: () => [...chains.values()], /* in an engine of its own: a program that makes it fall over hurts nobody */ look: (program) => { try { return new Engine(wasm).look(program); } catch (e) { return `The engine fell over on it: ${e.message}`; } }, give: (program) => engine.file(program), wait: LIVE_WAIT, up: () => ready && !stopping, log, plan: E.START_ORDERS ? JSON.parse(readFileSync(E.START_ORDERS, 'utf8')) : [] }); } catch (e) { log('NO NEW APPS CAN COME IN:', e.message); return null; } }
+/** Fork This: a post on X becomes a chain. Closed unless THIS=1: then no new ones start (the owner can connect the bot before), but the ones that are there go on, and what is hidden or removed stays so. The keys only come from the settings of the server. */
+let bot = null, gave = null; const tweets = openTweets();
+function openTweets() {
+  const dir = join(DATA, '.fork', 'tweets'), on = E.THIS === '1'; if (!holders || (!on && !E.X_CLIENT_ID && !E.ANTHROPIC_API_KEY && !existsSync(dir))) return null; try {
+    const n = (v, d) => (Number(v) > 0 ? Number(v) : d), handle = (E.X_BOT ?? '').trim().replace(/^@/, ''), site = (E.SITE_URL || 'https://buildonfork.com').replace(/\/+$/, ''); mkdirSync(dir, { recursive: true });
+    const spend = new Spend({ file: join(dir, 'spend.json'), most: n(E.THIS_USD, 5), log }), x = new X({ dir: join(DATA, '.fork'), handle, id: E.X_CLIENT_ID ?? '', secret: E.X_CLIENT_SECRET ?? '', back: `${(E.PUBLIC_URL || 'https://chain.buildonfork.com').replace(/\/+$/, '')}/x/back`, api: E.X_API || 'https://api.x.com', site: E.X_SITE || 'https://x.com', embed: E.X_EMBED || 'https://publish.x.com', spend, log }), think = new Thinker({ key: E.ANTHROPIC_API_KEY ?? '', model: E.THIS_MODEL || 'claude-haiku-5-5', api: E.AI_API || 'https://api.anthropic.com', spend, log });
+    const t = new Tweets({ dir, files, app: readApp(OUT, 'tug-of-war'), holders, x, think, spend, hidden: HIDE, bot: handle, owners: (E.OWNER_WALLETS ?? '').split(',').map((s) => s.trim()).filter(Boolean), limits: { all: n(E.THIS_MAX, 1000), day: n(E.THIS_DAY, 300), person: n(E.THIS_PERSON, 5), at: n(E.THIS_AT, 8) }, log,
+      /* the engine needs the program before the block that names it, and a new engine needs it again */ create: (o) => create({ ...o, first: (c) => { if (gave !== engine) { engine.file(files.get(t.app.program)); gave = engine; } return o.first(c); } }, true), chain: (slug) => find(slug), all: (slug) => chains.get(slug), chains: () => [...chains.values()], taken: (slug) => { try { room(slug, 0, true); coins.free(slug); return false; } catch { return true; } } });
+    bot = handle && on ? new Bot({ x, handle, dir, url: site, most: n(E.BOT_MOST, 190), every: n(E.BOT_EVERY, 10000), log, make: (id, o) => { if (!ready || stopping) throw new Say('The server is starting. Try again in a moment.', 503); return t.make(id, o); }, row: (id) => t.row(id), wipe: (id, why) => t.wipe(id, why), answered: (id, answer, talk) => t.answered(id, answer, talk) }) : null;
+    t.checkUp = new CheckUp({ x, think, spend, on, set: { X_BOT: handle, X_CLIENT_ID: E.X_CLIENT_ID, X_CLIENT_SECRET: E.X_CLIENT_SECRET, ANTHROPIC_API_KEY: E.ANTHROPIC_API_KEY, OWNER_WALLETS: E.OWNER_WALLETS } });
+    setInterval(() => { if (ready && !stopping) void t.rounds().catch((e) => log('posts not looked at', e.message)); }, n(E.THIS_ROUNDS, 600000)).unref(); setInterval(() => { t.person.sweep(); t.askers.sweep(); if (ready && !stopping) void joinLate(); }, 60000).unref(); return t;
+  } catch (e) { log('POSTS CANNOT BECOME CHAINS:', e.message); return null; }
+}
 /** after the engine fell over on a block with several new apps: only one of them in a block, until we know which one it was. slug -> when that ends */
 const doubt = new Map();
 /** every chain that is served, and what went wrong with the others */
@@ -70,6 +88,8 @@ class Chain {
     const l = engine.apps(this.id); this.programs = new Map(l.map((a) => { const p = placeOf(a.id); return [tag(p.program), { id: a.id, state: tag(p.state) }]; }));
     this.added = l.map((a) => { if (!this.cards.has(a.id)) this.cards.set(a.id, files.card(a.card)); return { i: a.i, id: a.id, slug: this.cards.get(a.id).slug, name: a.name, by: a.by, program: a.program, card: a.card, size: a.size, vote: a.vote, block: a.block, paused: a.paused }; });
   }
+  /** what stands beside the chain changes: its coin, or its sentence */
+  say(o) { const page = { ...this.page, ...o }; store.page(this.slug, page); this.page = page; listed.at = 0; }
   state(a) { return engine.state(this.id, a.i); }
   timeOf(n) { return n < this.first || n > this.height ? Date.now() : Number(this.file.raw(n - this.first).readBigInt64LE(12)); }
   /** an app with a keeper is closed to everybody else until its keeper is in. Before that its state is all zeros */
@@ -100,7 +120,7 @@ class Chain {
   }
   info() {
     const s = this.s, today = this.day === Math.floor(Date.now() / 864e5) ? this.today.size : 0;
-    return { slug: this.slug, name: s.name, ticker: s.ticker, message: s.message, by: s.by, born: s.born, blockTime: s.blockTime, free: s.free, apps: s.apps, colors: s.colors, parent: s.parent, id: tag(this.chainId), settings: this.settings, height: this.height, hash: this.hash, lastTime: this.lastTime, status: this.awake ? 'live' : 'asleep', people: this.people.size, today, actions: this.actions, about: this.page.about, pic: this.page.pic, links: this.page.links, coin: this.page.coin ?? null, ...(this.added.length && { added: this.added }), ...(splits && { split: splits.tag(this) }), ...(this.turns && { holders: true, mint: MINT, min: MIN, madeBy: { holders: this.byHolders, fork: this.file.at.length - this.byHolders }, online: this.turns.size }), ...(this.fuels && { gas: this.gas && { mint: this.gas.mint, price: String(this.gas.price), decimals: PLACES, burned: String(this.total), burns: this.burns.size } }) };
+    return { slug: this.slug, name: s.name, ticker: s.ticker, message: s.message, by: s.by, born: s.born, blockTime: s.blockTime, free: s.free, apps: s.apps, colors: s.colors, parent: s.parent, id: tag(this.chainId), settings: this.settings, height: this.height, hash: this.hash, lastTime: this.lastTime, status: this.awake ? 'live' : 'asleep', people: this.people.size, today, actions: this.actions, about: this.page.about, pic: this.page.pic, links: this.page.links, coin: this.page.coin ?? null, ...(this.added.length && { added: this.added }), ...(splits && { split: splits.tag(this) }), ...(tweets && this.added.length && tweets.of(this) && { tweet: tweets.of(this) }), ...(this.turns && { holders: true, mint: MINT, min: MIN, madeBy: { holders: this.byHolders, fork: this.file.at.length - this.byHolders }, online: this.turns.size }), ...(this.fuels && { gas: this.gas && { mint: this.gas.mint, price: String(this.gas.price), decimals: PLACES, burned: String(this.total), burns: this.burns.size } }) };
   }
   /** somebody is here */
   wake() { this.wanted = Date.now(); if (this.awake || stopping || !ready) return; this.next = Date.now(); this.plan(); }
@@ -190,7 +210,7 @@ async function load() {
     } catch (e) { if (e instanceof WebAssembly.RuntimeError) { for (const x of chains.values()) x.file.close(); parked.add(slug); log('parked', slug, e.message); return load(); } broken[slug] = e.message; log('not served:', slug, e.message); }
   }
   for (const [p, list] of kids) if (!chains.has(p) && !broken[p]) for (const [k] of list) broken[k] ??= `its parent ${p} is gone`;
-  bytes = sum((c) => c.file.size); ready = true; try { builds?.tick(); } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; log('builds', e); } market?.start(); log(`ready: ${chains.size} chains, ${sum((c) => c.file.at.length)} blocks checked again in ${Date.now() - t0} ms`);
+  bytes = sum((c) => c.file.size); ready = true; try { builds?.tick(); } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; log('builds', e); } market?.start(); tweets?.adopt(); bot?.start(); log(`ready: ${chains.size} chains, ${sum((c) => c.file.at.length)} blocks checked again in ${Date.now() - t0} ms`);
 }
 let again = null; /** chains the engine cannot do, and how often a chain made it fall over */ const parked = new Set(), falls = new Map();
 /** the engine fell over. Nothing is lost: only finished blocks are in the files */
@@ -200,14 +220,15 @@ const settingsOf = (s, born, parent) => JSON.stringify({ v: 1, slug: s.slug, nam
 
 /** one new chain at a time */
 let line = Promise.resolve(), inLine = 0;
-function create(o) { if (inLine >= 4) throw new Say('Many people are starting a chain right now. Try again in a minute.', 503); inLine++; const p = line.then(() => createNow(o)); line = p.catch(() => {}).finally(() => { inLine--; }); return p; }
+/** quick: a post, it has its own line in front of this one */
+function create(o, quick = false) { if (quick) { const q = line.then(breath).then(() => createNow(o)); line = q.catch(() => {}); return q; } if (inLine >= 4) throw new Say('Many people are starting a chain right now. Try again in a minute.', 503); inLine++; const p = line.then(() => createNow(o)); line = p.catch(() => {}).finally(() => { inLine--; }); return p; }
 /** places that are kept: coins that are being launched, and hard forks */
-const kept = () => coins.held().length + (splits?.held() ?? 0);
+const kept = () => coins.held().filter((c) => !c.join).length + (splits?.held() ?? 0);
 /** can one more chain start with this name? kept: places for people who are launching a coin right now */
-function room(slug, kept) { if (store.list().length + kept >= MAX_CHAINS) throw new Say(`There are already ${MAX_CHAINS} chains, and that is all this server takes for now.`, 503); if (store.has(slug)) throw new Say(`${slug} already exists. Pick another name.`, 409); }
+function room(slug, kept, post = false) { if (!post && store.list().length - (tweets?.count ?? 0) + kept >= MAX_CHAINS) throw new Say(`There are already ${MAX_CHAINS} chains, and that is all this server takes for now.`, 503); if (store.has(slug)) throw new Say(`${slug} already exists. Pick another name.`, 409); }
 async function createNow(o) {
   if (stopping || !ready) throw new Say('The server is starting. Try again in a moment.', 503);
-  room(o.slug, o.coin ? 0 : kept()); coins.free(o.slug, o.coin?.mint, o.by, o.split?.id);
+  room(o.slug, o.coin ? 0 : kept(), !!o.first); coins.free(o.slug, o.coin?.mint, o.by, o.split?.id);
   let from = null, spare = 0, parent = null; const eng = engine;
   if (o.parent) {
     from = find(o.parent.slug); if (!from) throw new Say(`There is no chain called ${o.parent.slug}.`, 404); if (from.height < from.first) throw new Say(`${from.s.name} has no block yet. Wait for its first one.`);
@@ -217,7 +238,7 @@ async function createNow(o) {
   if (eng !== engine || !ready) throw new Say('The server is starting again. Try once more in a moment.', 503); coins.free(o.slug, o.coin?.mint, o.by, o.split?.id);
   try {
     const settings = settingsOf(o, Date.now(), parent), id = from ? eng.fork(spare || from.id, settings) : eng.open(settings); let files; try { files = store.create(o.slug, settings, { about: o.about, pic: o.pic, links: o.links, ...(o.coin && { coin: o.coin }), ...(o.split && { split: o.split }) }); if (o.coin) coins.chain.set(o.coin.mint, o.slug); } catch (e) { eng.drop(id); throw e; }
-    const c = new Chain(o.slug, files, id); chains.set(o.slug, c); const info = c.info(); c.wake(); return { ...info, status: 'live' };
+    const c = new Chain(o.slug, files, id); chains.set(o.slug, c); if (o.first) return { chain: c, first: c.together(o.first(c)) }; const info = c.info(); c.wake(); return { ...info, status: 'live' };
   } catch (e) { if (e instanceof WebAssembly.RuntimeError) void restart(e); throw e; } finally { if (spare && eng === engine && ready) eng.drop(spare); }
 }
 /** the state of a chain at an older block, in a spare copy: its line is done again from the very first block. far: also when that takes long, for hard forks */
@@ -230,10 +251,17 @@ async function replay(eng, c, n, far) {
 const starting = new Map();
 async function startCoin(body, who) {
   const mint = address(body?.mint, 'The address of the coin'), there = () => { const slug = coins.chain.get(mint); if (!slug) return null; const c = find(slug); if (!c) throw new Say('The chain of this coin is not served right now.', 503); return [200, c.info()]; };
-  const c = coins.all.get(mint); if (there()) return there(); if (!c) throw new Say('This coin was not prepared here.', 404); if (c.split) throw new Say('The chain of a hard fork starts by itself.', 409); const o = newChain(body); if (o.name !== c.name || o.ticker !== c.ticker) throw new Say('Name and ticker have to be the ones of the coin.', 403); if (c.by && o.by !== c.by) throw new Say('Only the browser that launched this coin can start its chain.', 403);
+  const c = coins.all.get(mint); if (there()) return there(); if (!c) throw new Say('This coin was not prepared here.', 404); if (c.split) throw new Say('The chain of a hard fork starts by itself.', 409); if (c.join) return [200, await joinCoin(c)]; const o = newChain(body); if (o.name !== c.name || o.ticker !== c.ticker) throw new Say('Name and ticker have to be the ones of the coin.', 403); if (c.by && o.by !== c.by) throw new Say('Only the browser that launched this coin can start its chain.', 403);
   while (starting.has(mint)) try { return [200, await starting.get(mint)]; } catch { /* then this one tries by itself */ } if (there()) return there();
   const p = (async () => { const coin = await coins.check(c); return makeChain({ ...o, about: c.about, links: c.links, coin }, who); })().finally(() => starting.delete(mint)); starting.set(mint, p); return [201, await p];
 }
+/** a coin joins the chain of a post. The first one that is really on Solana counts */
+async function joinCoin(c) {
+  const coin = await coins.check(c), to = chains.get(c.slug); if (!to) throw new Say('The chain of this coin is not served right now.', 503); if (coins.chain.get(c.mint) === c.slug) return to.info(); if (to.page.coin) throw new Say('Somebody was faster. This chain has its coin already.', 409);
+  to.say({ coin }); coins.chain.set(c.mint, c.slug); log('a coin joined the chain of a post', c.slug, c.mint); return to.info();
+}
+/** the page was closed after the wallet had paid: the coin joins its chain anyway */
+async function joinLate(slug = '') { for (const c of coins.waiting()) if (c.join && (!slug || c.slug === slug) && !chains.get(c.slug)?.page.coin) try { await joinCoin(c); } catch (e) { if (!(e instanceof Say)) log('coin not looked at', c.mint, e.message); else if (slug && e.code === 503) throw e; } }
 /** a new chain counts for the visitor only when it really starts */
 async function makeChain(o, who) { if (!LIMITS.make.hit(who)) throw new Say('You can start 3 chains an hour. Try again later.', 429); let c; try { c = await create(o); } catch (e) { const l = LIMITS.make.m.get(who); if (l) l.n--; throw e; } listed.at = 0; return c; }
 const find = (slug) => (HIDE.has(slug) ? null : chains.get(slug));
@@ -278,15 +306,17 @@ async function answer(req, res) {
   if (path === '/coin/prepare' || path === '/coin/start') {
     if (m !== 'POST') throw new Say('Send this with POST.', 405); if (path === '/coin/start') { if (!LIMITS.start.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); return send(req, res, ...(await startCoin(await read(req, 16384), who))); }
     // whoever cannot start a chain now hears it here, before the wallet pays for a coin
-    if (!LIMITS.tries.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); if (LIMITS.coin.full(who)) throw new Say('You can prepare 10 coins an hour. Try again later.', 429); if (LIMITS.make.full(who)) throw new Say('You can start 3 chains an hour. Try again later.', 429);
-    const o = readCoin(await read(req, 300000)), a = await coins.prepare(o, () => room(o.coin.slug, coins.held().filter((c) => c.mint !== o.coin.mint).length + (splits?.held() ?? 0))); LIMITS.coin.add(who); return send(req, res, 200, a);
+    if (!LIMITS.tries.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); if (LIMITS.coin.full(who)) throw new Say('You can prepare 10 coins an hour. Try again later.', 429);
+    const o = readCoin(await read(req, 300000)); if (E.THIS === '1' && tweets?.forCoin(o.coin.slug)) { const { slug } = o.coin, may = () => { const c = tweets.forCoin(slug); if (!c) throw new Say('There is no such chain.', 404); /* a coin that is already paid for still gets its chain in /coin/start */ if (tweets.of(c)?.gone) throw new Say('The post was removed, so nobody can launch a new coin here.', 410); return c; }; await joinLate(slug); const to = may(), j = await coins.prepare({ pic: o.pic, coin: { ...tweets.coin(to, o.coin), join: true } }, () => { may(); }); LIMITS.coin.add(who); return send(req, res, 200, j); }
+    if (LIMITS.make.full(who)) throw new Say('You can start 3 chains an hour. Try again later.', 429); const a = await coins.prepare(o, () => room(o.coin.slug, coins.held().filter((c) => c.mint !== o.coin.mint && !c.join).length + (splits?.held() ?? 0))); LIMITS.coin.add(who); return send(req, res, 200, a);
   }
-  if (path.startsWith('/file/')) { if (m !== 'GET') throw new Say('Only GET works here.', 405); const f = files.get(path.slice(6)); if (!f) throw new Say('There is no such file here.', 404); return send(req, res, 200, heavy(who, f), { 'cache-control': 'public, max-age=31536000, immutable', 'content-disposition': 'attachment' }, true); }
+  if (path.startsWith('/file/')) { if (m !== 'GET') throw new Say('Only GET works here.', 405); const f = files.get(path.slice(6)); if (!f) throw files.gone.has(path.slice(6)) ? new Say('This card had a post in it, and the post was removed.', 410) : new Say('There is no such file here.', 404); return send(req, res, 200, heavy(who, f), { /* a card may have a post in it, and a post may have to go */ 'cache-control': f[0] === 0x7b ? 'public, max-age=300' : 'public, max-age=31536000, immutable', 'content-disposition': 'attachment' }, true); }
+  if (tweets && (E.THIS === '1' || path.startsWith('/x/'))) { const a = await posts(path, m, req, who, u.searchParams, res); if (a === true) return; if (a) return send(req, res, ...a); }
   if (builds) { const a = await build(path, m, req, who); if (a) return send(req, res, ...a); }
   if (splits) { const a = await split(path, m, req, who); if (a) return send(req, res, ...a); }
   if (path === '/market' && market) { if (m !== 'GET') throw new Say('Only GET works here.', 405); return send(req, res, 200, market.list()); }
   if (path === '/chains') {
-    if (m === 'GET') { if (Date.now() - listed.at > 500) { const l = [...chains.values()].filter((c) => !HIDE.has(c.slug)).map((c) => c.info()); listed = { at: Date.now(), full: l, slim: l.map(({ pic, ...i }) => i) }; } return send(req, res, 200, u.searchParams.has('slim') ? listed.slim : listed.full); }
+    if (m === 'GET') { if (Date.now() - listed.at > 500) { const l = [...chains.values()].filter((c) => !HIDE.has(c.slug) && !tweets?.has(c.slug)).map((c) => c.info()); listed = { at: Date.now(), full: l, slim: l.map(({ pic, ...i }) => i) }; } return send(req, res, 200, u.searchParams.has('slim') ? listed.slim : listed.full); }
     if (!LIMITS.tries.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); if (LIMITS.make.full(who)) throw new Say('You can start 3 chains an hour. Try again later.', 429);
     return send(req, res, 201, await makeChain(newChain(await read(req, 16384)), who));
   }
@@ -315,6 +345,23 @@ async function answer(req, res) {
   const mine = lives.get(who) ?? 0; if (mine >= MAX_LIVE_IP || liveCount >= MAX_LIVE) throw new Say(mine >= MAX_LIVE_IP ? 'Too many open pages from one place. Close one.' : 'Too many people are watching right now. Try again soon.', 429);
   lives.set(who, mine + 1); liveCount++; const hum = setInterval(() => res.write(': here\n\n'), 20000); res.on('close', () => { clearInterval(hum); c.live.delete(res); c.left = Date.now(); liveCount--; const k = lives.get(who) - 1; if (k > 0) lives.set(who, k); else lives.delete(who); });
   res.writeHead(200, { ...HEAD, 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no' }); c.live.add(res); if (!req.headers['last-event-id'] || !c.wanted) { c.wake(); c.openVote(); c.startGas(); } res.write(`retry: 2000\nid: 1\nevent: hello\ndata: ${JSON.stringify(c.info())}\n\n`);
+}
+/** everything about posts: [status, body], true = answered already, or null when the path is something else */
+async function posts(path, m, req, who, q, res) {
+  const tries = () => { if (m !== 'POST') throw new Say('Send this with POST.', 405); if (!LIMITS.tries.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); }, body = async () => { const o = await read(req, 4096); if (!o || typeof o !== 'object') throw new Say('That is not right.'); return o; };
+  if (path === '/this' && m === 'GET') { const old = num(q.get('before'), 0); return [200, old ? tweets.wall(old) : tweets.first(num(q.get('n'), 0) || undefined)]; }
+  if (path === '/this') { tries(); const id = postIdOf((await body()).url); if (!id) throw new Say('This is not a link to a post on X.'); const a = await tweets.make(id, { via: 'site', who }); return [a.fresh ? 201 : 200, a]; }
+  const k = path.match(/^\/this\/([a-z0-9-]{2,20})\/ask$/); if (k) { tries(); return [200, tweets.ask(k[1], await body(), who)]; }
+  if (path === '/this/owner') { tries(); return [200, tweets.enter(await body())]; }
+  if (path === '/this/owner/look') { tries(); const o = await body(); tweets.open(o); return [200, tweets.look()]; }
+  if (path === '/this/owner/set') { tries(); const o = await body(); tweets.open(o); return [200, tweets.set(o)]; }
+  if (path === '/x/check') { if (m !== 'GET') throw new Say('Only GET works here.', 405); if (!LIMITS.tries.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); const say = await tweets.checkUp.look(); res.writeHead(200, { ...HEAD, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }); res.end(say); return true; }
+  if (path === '/x/connect' || path === '/x/back') {
+    if (m !== 'GET') throw new Say('Only GET works here.', 405); if (!LIMITS.tries.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); if (path === '/x/connect') { const to = tweets.x.connect(); res.writeHead(302, { ...HEAD, location: to, 'referrer-policy': 'no-referrer' }); res.end(); return true; }
+    let say = 'The bot is connected. You can close this page.', code = 200; try { await tweets.x.connected({ code: q.get('code') ?? '', state: q.get('state') ?? '' }); } catch (e) { if (!(e instanceof Say)) throw e; say = e.message; code = e.code; }
+    res.writeHead(code, { ...HEAD, 'content-type': 'text/plain; charset=utf-8', 'referrer-policy': 'no-referrer' }); res.end(say); return true;
+  }
+  return null;
 }
 /** everything about new apps that anybody may ask: [status, body], or null when the path is something else */
 async function build(path, m, req, who) {
@@ -351,5 +398,5 @@ function seat(req, res, c, q, who) {
 const server = createServer({ requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 65000, maxHeaderSize: 16384 }, (req, res) => { res.on('error', () => {}); answer(req, res).catch((e) => { if (!(e instanceof Say)) log('error', req.method, req.url?.slice(0, 200), e); if (res.headersSent) return res.destroy(); send(req, res, e instanceof Say ? e.code : 500, { error: e instanceof Say ? e.message : 'Something went wrong on the server.' }); }); });
 server.maxConnections = 5000; server.on('clientError', (_, s) => { if (s.writable) s.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n'); });
 server.listen(PORT, HOST, () => { log(`listening on http://${HOST}:${server.address().port}`); splits?.run(); load().then(() => { for (const c of chains.values()) if (!c.file.at.length) c.wake(); }).catch((e) => { log('cannot start', e); process.exit(1); }); });
-function bye() { if (stopping) return; stopping = true; market?.stop(); for (const c of chains.values()) c.quit('The server is starting again. Try once more in a moment.'); for (const c of chains.values()) try { c.file.sync(); } catch (e) { log('could not save', c.slug, e.message); } server.close(() => { log('stopped'); process.exit(0); }); server.closeIdleConnections(); setTimeout(() => process.exit(0), 3000).unref(); }
+function bye() { if (stopping) return; stopping = true; market?.stop(); bot?.stop(); if (tweets) tweets.stopped = true; for (const c of chains.values()) c.quit('The server is starting again. Try once more in a moment.'); for (const c of chains.values()) try { c.file.sync(); } catch (e) { log('could not save', c.slug, e.message); } server.close(async () => { await Promise.all([bot?.file.done(), tweets?.spend.file.done()]); log('stopped'); process.exit(0); }); server.closeIdleConnections(); setTimeout(() => process.exit(0), 3000).unref(); }
 process.on('SIGTERM', bye); process.on('SIGINT', bye);

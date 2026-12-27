@@ -4,7 +4,7 @@ const SAY = ['', 'The block is not in the right shape.', 'The block does not hav
 const hex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join(''), utf = (s) => new TextEncoder().encode(s), unhex = (s) => Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16)), un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const joined = (...parts) => { const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } return all; };
 const sha = async (...parts) => new Uint8Array(await crypto.subtle.digest('SHA-256', joined(...parts)));
-let base = '', x, engineHash = '', /** check-worker.js hears about every fuel action in a right block: onFuel(n, slug, chain id, transaction) */ onFuel = null, fuelProgram = null, appsProgram = null, /** hears about every new app whose files were found right: onApp(name, how many files) */ onApp = null;
+let base = '', x, engineHash = '', /** check-worker.js hears about every fuel action in a right block: onFuel(n, slug, chain id, transaction) */ onFuel = null, fuelProgram = null, appsProgram = null, /** hears about every new app whose files were found right: onApp(name, how many files, was its card removed) */ onApp = null;
 async function get(path, kind) { let r; try { r = await fetch(base + path); } catch { throw new Error('The server does not answer.'); } if (!r.ok) { let t = ''; try { t = (await r.json()).error; } catch { /* no words */ } throw Object.assign(new Error(t || `The server answered ${r.status}.`), { status: r.status }); } return kind === 'json' ? r.json() : new Uint8Array(await r.arrayBuffer()); }
 const give = (bytes, f) => { const p = x.take(bytes.length); new Uint8Array(x.memory.buffer).set(bytes, p); const r = f(p, bytes.length); x.give(p, bytes.length); return r; };
 const out = () => new Uint8Array(x.memory.buffer, x.out_ptr(), x.out_len()).slice();
@@ -20,14 +20,16 @@ function tellFuel(b, slug, chain) { if (onFuel) for (const t of actsOf(b, fuelPr
 /** is this really the next block, with the right hash? The files of an app are only looked at then, so a changed block is never blamed on a file */
 async function follows(b, n, last) { const v = new DataView(b.buffer, b.byteOffset, b.length); let at = 148; for (let k = v.getUint32(144, true); k > 0 && at + 4 <= b.length; k--) at += 4 + v.getUint32(at, true); return numberOf(b) === n && hex(b.subarray(16, 48)) === last && at <= b.length && hex(await sha(b.subarray(0, 48), await sha(b.subarray(148, at)), b.subarray(48, 112), b.subarray(at, at + 32))) === hashOf(b); }
 /** one file of a new app, compared with its fingerprint. A server that does not answer is no proof of anything, so that is a normal error and never Wrong */
-async function fileOf(n, what, print) {
-  let f; try { f = await get('/file/' + print); } catch (e) { if (e.status === 404 || e.status === 410) throw new Wrong(n, 9, `${what} is missing. The server does not have the file this block names.`); throw Object.assign(new Error(`Block ${n.toLocaleString('en-US')} could not be checked: ${what[0].toLowerCase() + what.slice(1)} could not be loaded. ${e.message}`), { status: e.status }); }
+async function fileOf(n, what, print, /** 410 is an answer here */ may = false) {
+  let f; try { f = await get('/file/' + print); } catch (e) { if (e.status === 404 || (e.status === 410 && !may)) throw new Wrong(n, 9, `${what} is missing. The server does not have the file this block names.`); throw Object.assign(new Error(`Block ${n.toLocaleString('en-US')} could not be checked: ${what[0].toLowerCase() + what.slice(1)} could not be loaded. ${e.message}`), { status: e.status }); }
   if (hex(await sha(f)) !== print) throw new Wrong(n, 9, `${what} is not the one the block names. Its fingerprint is different.`); return f;
 }
 /** the files of one new app: program, card, page and source. The program goes to the engine */
 async function files(n, t) {
   const d = t.subarray(203), v = new DataView(d.buffer, d.byteOffset, d.length), words = new TextDecoder(), name = words.decode(d.subarray(72, 72 + d[71])), by = words.decode(d.subarray(72 + d[71])), all = async (l) => { const done = await Promise.allSettled(l); /* a file that is wrong says more than one that did not come */ const bad = done.filter((q) => q.status === 'rejected').map((q) => q.reason); if (bad.length) throw bad.find((e) => e instanceof Wrong) ?? bad[0]; return done.map((q) => q.value); };
-  const [program, raw] = await all([fileOf(n, `The program of ${name}`, hex(d.subarray(1, 33))), fileOf(n, `The card of ${name}`, hex(d.subarray(33, 65)))]);
+  /* the card of a forked post is taken away when the post has to go. The block only has its fingerprint, so everything but the card is still checked, and the page says that this file could not be compared */
+  let gone = false; const [program, raw] = await all([fileOf(n, `The program of ${name}`, hex(d.subarray(1, 33))), fileOf(n, `The card of ${name}`, hex(d.subarray(33, 65)), true).catch((e) => { if (e.status !== 410) throw e; gone = true; return null; })]);
+  if (gone) { if (x.file) give(program, x.file); return () => onApp?.(name, 1, true); }
   let c; try { c = JSON.parse(words.decode(raw)); } catch { /* said below */ } const print = (h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h);
   if (!c || !print(c.source) || !(c.page === null || print(c.page))) throw new Wrong(n, 9, `The card of ${name} cannot be read.`); if (c.name !== name || c.by !== by || c.size !== v.getUint32(65, true)) throw new Wrong(n, 9, `The card of ${name} says something else than the block.`);
   await all([...(c.page ? [fileOf(n, `The page of ${name}`, c.page)] : []), fileOf(n, `The source text of ${name}`, c.source)]);

@@ -1,0 +1,12 @@
+/* the post: a printed sheet with the two colors of its chain as one fine edge */
+.pcard{position:relative;display:flex;flex-direction:column;gap:14px;min-width:0;padding:20px 22px 16px 26px;background:var(--surface);border-radius:2px;box-shadow:inset 0 0 0 1px var(--line)}
+.pcard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;border-radius:2px 0 0 2px;background:linear-gradient(var(--a,var(--soft)) 50%,var(--b,var(--line)) 50%);box-shadow:1px 0 0 var(--line)}
+.pcard header{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;min-width:0}.pcard header b{font-weight:560;font-stretch:108%;min-width:0;overflow-wrap:anywhere}.pcard header span{color:var(--soft);font-size:14px;overflow-wrap:anywhere}
+.pcard-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:17px;line-height:1.45}
+.pcard-pics{display:grid;gap:4px}.pcard-pics[data-n="2"]{grid-template-columns:1fr 1fr}.pcard-pics img{width:100%;max-height:300px;object-fit:cover;border-radius:2px;background:var(--dark)}
+.pcard-cut{font-size:14px;color:var(--soft)}.pcard-gone{font-size:17px;color:var(--soft)}
+.pcard footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 18px;margin-top:auto;padding-top:12px;border-top:1px solid var(--line);font-size:14px;color:var(--soft)}.pcard footer .link{color:var(--ink)}
+.pcard[data-big]{padding:clamp(20px,2.4vw,40px) clamp(20px,2.6vw,44px) 20px clamp(26px,3vw,50px);gap:clamp(16px,1.6vw,26px)}.pcard[data-big]::before{width:6px}
+.pcard[data-big] header b{font-size:19px}.pcard[data-big] header span{font-size:15px}.pcard[data-big] .pcard-text{font-size:19px;letter-spacing:-.005em}
+.pcard[data-big][data-len=s] .pcard-text{font-size:clamp(28px,3.4vw,54px);line-height:1.14;letter-spacing:-.022em}.pcard[data-big][data-len=m] .pcard-text{font-size:clamp(23px,2.3vw,36px);line-height:1.24;letter-spacing:-.016em}.pcard[data-big][data-len=l] .pcard-text{font-size:clamp(19px,1.6vw,24px);line-height:1.38}
+.pcard[data-big] .pcard-pics img{max-height:min(52svh,520px);object-fit:contain}.pcard[data-big] .pcard-gone{font-size:clamp(20px,1.8vw,28px);line-height:1.3}

@@ -1,5 +1,6 @@
 /* all coins, and one coin with its chart */
 .dpic{display:block;object-fit:cover;background:var(--dark);border-radius:2px;aspect-ratio:1}
+.dofficial{display:inline-block;vertical-align:middle;margin-left:10px;padding:0 8px;font-size:13px;font-weight:500;letter-spacing:0;line-height:22px;color:var(--on-ink);background:var(--ink);border-radius:2px}.cname .dofficial{margin-left:16px;padding:0 10px;font-size:14px;line-height:26px}
 .discover .tools2{margin-bottom:26px}.dmore{margin-top:34px}
 .dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:18px}.dgrid li{max-width:420px;min-width:0}
 .dcard{display:block;height:100%;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);border-radius:2px;overflow:hidden;transition:box-shadow .22s,transform .32s var(--brake)}.dcard:hover{box-shadow:inset 0 0 0 1px rgba(236,234,226,.42);transform:translateY(-3px)}.dcard:active{transform:none}

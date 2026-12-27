@@ -1,7 +1,7 @@
 // Checks a chain in this browser: the same engine file the server runs does every block again, from the first one. The work itself is in line.js.
 importScripts('/line.js');
 onmessage = async (e) => {
-  const { slug, tamper, follow } = e.data; base = e.data.base; onApp = (name, files) => postMessage({ kind: 'app', name, files }); onFuel = (n, own, id, raw) => postMessage({ kind: 'fuel', n, slug: own, id, raw }); const t0 = performance.now(); let checked = 0;
+  const { slug, tamper, follow } = e.data; base = e.data.base; onApp = (name, files, gone) => postMessage({ kind: 'app', name, files, gone: !!gone }); onFuel = (n, own, id, raw) => postMessage({ kind: 'fuel', n, slug: own, id, raw }); const t0 = performance.now(); let checked = 0;
   try {
     const bytes = await engine(); postMessage({ kind: 'engine', engineHash, bytes });
     let said = 0; const line = await walk(slug, (n, own, hash, ms, done, of, force) => { checked = done; const now = performance.now(); if (!force && now - said < 40) return; said = now; postMessage({ kind: 'progress', n, of, checked, slug: own, ok: true, hash, ms }); }, tamper);

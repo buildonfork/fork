@@ -1,0 +1,12 @@
+/* the page of a chain that was made of a post */
+.pc{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:28px clamp(28px,4vw,72px);padding-top:clamp(24px,2.8vw,44px);align-items:start}
+.pc-post{display:grid;gap:12px;min-width:0}
+.pc-say h1{font-size:clamp(36px,min(5.2vw,48vw/var(--n)),88px)!important}.pc-tick{display:flex;align-items:center;gap:12px;margin-top:20px;font-size:22px}
+.pc-one{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-top:22px}.pc-do{display:grid;justify-items:start;gap:12px;margin-top:28px;width:100%}.pc-do .btn.big{height:64px;padding:0 34px;font-size:20px;min-width:min(300px,100%)}.pc-note{margin-top:14px;font-size:15px}
+.pc-ask{display:grid;gap:14px}.pc-ask .kv{grid-template-columns:104px minmax(0,1fr);border-top:1px solid var(--line)}.pc-ask .kv>*{padding:9px 0}.pc-ask .si-bad{margin:0;max-width:none}
+.pc-id{display:flex;gap:16px;align-items:center}.pc-id img{width:72px;height:72px;border-radius:2px;flex:none;image-rendering:pixelated}.pc-id div{display:grid;gap:2px;min-width:0}.pc-id b{font-size:22px;font-weight:580;line-height:1.15;overflow-wrap:anywhere}.pc-id span{color:var(--soft)}
+.pc-rule,.pc-now{font-weight:500}.pc-row{display:flex;flex-wrap:wrap;gap:8px;position:sticky;bottom:0;background:var(--page);padding:10px 0 2px}.pc-row .btn{flex:1 1 auto}
+.pc-block>div:last-of-type{display:grid;gap:18px;align-content:start;min-width:0}.pc-block .lead{margin:0}.pc-block .row{flex-wrap:nowrap;align-items:flex-start}.pc-block .row svg{flex:none;margin-top:2px}.pc-block .btns{margin-top:4px}
+@media(max-width:900px){.pc{grid-template-columns:minmax(0,1fr)}.pc-say h1{font-size:clamp(36px,min(11vw,120vw/var(--n)),84px)!important}.pc-do{margin-top:20px}.pc-do .btn{width:100%}}
+@media(max-width:760px){.cpage[data-tweet] .cswitch{padding-inline:var(--pad);flex-wrap:wrap}.cpage[data-tweet] .cplay{padding-top:32px}}
+.cpage[data-tweet] .tabbody .btn{max-width:100%;height:auto;min-height:36px;padding-block:8px;white-space:normal;text-align:center}

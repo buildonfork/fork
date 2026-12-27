@@ -2,7 +2,7 @@ import { signed, unb58 } from './bytes.mjs';
 /** a plain sentence for the person, with the right number for the machine */
 export class Say extends Error { constructor(text, code = 400) { super(text); this.code = code; } }
 /** the site and the server use these words themselves */
-const RESERVED = new Set('api admin app apps launch lab terms status docs inside rankings me chains chain check c new health live blocks actions act engine www static public null undefined server official solana raydium settings about login privacy support build builds file files idea ideas report'.split(' '));
+export const RESERVED = new Set('this flywheel discover vote make fuel owner api admin app apps launch lab terms status docs inside rankings me chains chain check c new health live blocks actions act engine www static public null undefined server official solana raydium settings about login privacy support build builds file files idea ideas report'.split(' '));
 const ANYWHERE = ['nigger', 'nigga', 'faggot', 'heilhitler', 'siegheil', 'gaskill', 'gasthejews', 'killalljews', 'whitepower', 'childporn'], ALONE = ['fag', 'fags', 'kike', 'kikes', 'spic', 'spics', 'chink', 'chinks', 'tranny', 'trannies', 'coon', 'coons', 'wetback', 'gook', 'gooks', 'paki', 'pakis', 'hitler', 'nazi', 'nazis', 'kkk', 'cp'];
 const LEET = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's', '!': 'i' };
 /** letters of other alphabets that look like ours */

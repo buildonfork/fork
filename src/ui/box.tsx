@@ -43,7 +43,7 @@ export function AppBox(p: BoxProps) {
     const b = openBox(at.current, text, `${a.name}, an app written by AI`, { ready: () => setUp(true), act, closed: (why) => { setShut(why); setUp(false); }, out: () => bar.current?.focus() }); box.current = b;
     return () => { box.current = null; b.close(); settle(false); };
   }, [show, text, a.name, act, settle, run]);
-  useEffect(() => { if (up && state && own !== null && left !== null) box.current?.send({ state: hideKey(state, own ? fromHex(own) : null), block, time, you: cleanName(p.you) || 'you', names, left, test: !!test }); }, [up, state, block, time, p.you, names, left, own, test]);
+  useEffect(() => { if (up && state && own !== null && left !== null) box.current?.send({ state: hideKey(state, own ? fromHex(own) : null), block, time, you: cleanName(p.you) || 'you', names, left, test: !!test, ...(card?.sides && { sides: card.sides }), ...(card?.colors && { colors: card.colors }) }); }, [up, state, block, time, p.you, names, left, own, test, card]);
   // nothing in the frame can be pressed or take the keys while one of our windows is open
   const busy = !!ask || tell; useEffect(() => { box.current?.sleep(busy); }, [busy, up]);
   const again = () => { setShut(''); setRun((n) => n + 1); }, h = card?.height, tall = (n: number | undefined) => Math.min(1000, Math.max(240, Number(n) || 560)), why = shut || page.bad || test?.over || '';

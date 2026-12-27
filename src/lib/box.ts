@@ -1,7 +1,7 @@
 /** The locked box: a page written by AI runs in a frame that can reach nothing. No React in here, src/ui/box.tsx draws what is around it. What a browser really stops was measured in Edge and in Safari's engine: tests/box/. Every wall below stands there because one of them let something through. */
 export const MOST_PAGE = 200 * 1024, YOU = 'ff'.repeat(32), PER_MINUTE = 10;
 /** what the page gets. The visitor's own key is never in it */
-export type BoxState = { state: Uint8Array; block: number; /** ms of the newest block */ time: number; /** short name */ you: string; names: Record<string, string>; /** free actions today */ left: number; test: boolean };
+export type BoxState = { state: Uint8Array; block: number; /** ms of the newest block */ time: number; /** short name */ you: string; names: Record<string, string>; /** free actions today */ left: number; test: boolean; /** the two sides of a game have other names and colors here */ sides?: [string, string]; colors?: [string, string] };
 export type Answer = { ok: boolean; say: string; block: number };
 export type Ears = { /** the page listens and waits for its first state */ ready: () => void; act: (data: Uint8Array) => Promise<Answer>; /** the frame is gone, with the reason */ closed: (why: string) => void; /** somebody in the frame pressed Escape */ out: () => void };
 export type Box = { frame: HTMLIFrameElement; send: (s: BoxState) => void; /** nothing in the frame can be pressed or take the keys, while one of our windows is open */ sleep: (on: boolean) => void; close: () => void };

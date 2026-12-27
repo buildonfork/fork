@@ -23,7 +23,7 @@ const check = async (s: Server, slug = 'test', more: object = {}) => { const w =
 const ready = () => { const s = new Server(), r = s.open(), p = pack(); s.make(r); s.make(r, s.add(r, p)); s.make(r, s.act(r, p)); return { s, r, p }; };
 const flip = (b: Uint8Array) => { const q = b.slice(); q[q.length >> 1] ^= 1; return q; };
 test('the hash this test reads is the one the engine gives', () => { expect(sha256('abc')).toBe(sha('abc').toString('hex')); expect(appId('00'.repeat(32), '11'.repeat(32))).toBe(sha(Buffer.alloc(32), Buffer.alloc(32, 17)).toString('hex')); });
-test('a chain with a new app is right, and the page hears which files were compared', async () => { const { s, p } = ready(), { w, end } = await check(s); expect(end).toMatchObject({ ok: true, checked: 3 }); expect(w.got.filter((d) => d.kind === 'app')).toEqual([{ kind: 'app', name: 'Hot seat', files: 4 }]); for (const f of Object.values(p.prints)) expect(w.asked).toContain('/file/' + f); });
+test('a chain with a new app is right, and the page hears which files were compared', async () => { const { s, p } = ready(), { w, end } = await check(s); expect(end).toMatchObject({ ok: true, checked: 3 }); expect(w.got.filter((d) => d.kind === 'app')).toEqual([{ kind: 'app', name: 'Hot seat', files: 4, gone: false }]); for (const f of Object.values(p.prints)) expect(w.asked).toContain('/file/' + f); });
 test('a fork checks the app of its parent too', async () => { const { s, r, p } = ready(), k = s.leave(r, 'kid'); s.make(k, s.act(k, p)); s.make(r); expect((await check(s, 'kid')).end).toMatchObject({ ok: true, checked: 4 }); s.files.set(p.prints.page, 404); expect((await check(s, 'kid')).end).toMatchObject({ ok: false, wrong: { n: 2, code: 9 } }); });
 test('every changed file and every missing file is caught, with a sentence that names it', async () => {
   const words = { program: 'The program', card: 'The card', page: 'The page', source: 'The source text' };
@@ -33,6 +33,12 @@ test('every changed file and every missing file is caught, with a sentence that 
     // no answer proves nothing: neither right nor wrong
     for (const no of [null, 500]) { s.files.set(p.prints[k], no); const e = (await check(s)).end; expect(e.kind).toBe('failed'); expect(e.say).toContain('Block 2 could not be checked'); } s.files.set(p.prints[k], good); expect((await check(s)).end.ok).toBe(true);
   }
+});
+test('a card that was removed with its post: the blocks are still checked, and the page hears that the card was not compared', async () => {
+  const { s, r, p } = ready(); s.files.set(p.prints.card, 410); const { w, end } = await check(s); expect(end).toMatchObject({ ok: true, checked: 3 }); expect(w.got.filter((d) => d.kind === 'app')).toEqual([{ kind: 'app', name: 'Hot seat', files: 1, gone: true }]);
+  // only the card may go. The program is still compared, and so is every block
+  s.files.set(p.prints.program, flip(p.files.get(p.prints.program)!)); expect((await check(s)).end).toMatchObject({ ok: false, wrong: { n: 2, code: 9 } }); s.files.set(p.prints.program, 410); expect((await check(s)).end).toMatchObject({ ok: false, wrong: { n: 2, code: 9 } }); s.files.set(p.prints.program, p.files.get(p.prints.program)!);
+  r.blocks[1] = Buffer.from(flip(r.blocks[1])); expect((await check(s)).end.ok).toBe(false);
 });
 test('a card that says another name than the block is caught', async () => { const s = new Server(), r = s.open(), p = pack(); s.make(r, s.add(r, p, 'Cold seat')); expect((await check(s)).end).toMatchObject({ ok: false, wrong: { n: 1, code: 9, say: 'The card of Cold seat says something else than the block.' } }); });
 test('a changed block is blamed on the block, not on a file', async () => { const { s, r } = ready(), at = 148 + 4 + 203 + 5; expect((await check(s, 'test', { tamper: { n: 2, byte: at } })).end).toMatchObject({ ok: false, wrong: { n: 2, code: 4 } }); r.blocks[1] = Buffer.from(flip(r.blocks[1])); const e = (await check(s)).end; expect(e.ok).toBe(false); expect(e.wrong.code).not.toBe(9); });

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'; import { join } from 'node:path'; import { ImageResponse } from 'next/og';
-import { blockSvg, CARD, count, type CardApp, type CardBlock } from '@/ui/block-card'; import { CHAIN_URL } from '@/lib/config'; import { SLUG } from '@/lib/brand';
+import { blockSvg, CARD, count, type CardApp, type CardBlock } from '@/ui/block-card'; import { CHAIN_URL } from '@/lib/config'; import { SLUG } from '@/lib/brand'; import { drawTweet, getTweetChain } from '../../tweet-picture';
 export type P = { params: Promise<{ name: string; n: string }> };
 type Row = { id: string; name: string; by: string; card: string; block: number };
 /** the app a block brought into the chain, with the idea out of its card. undefined: it brought none */
@@ -17,7 +17,9 @@ export async function getBlock({ params }: P): Promise<CardBlock | null> {
   } catch { return null; }
 }
 export async function picture(p: P) {
-  const b = await getBlock(p), mark = await readFile(join(process.cwd(), 'public/brand/mark-small-96.png')).then((f) => 'data:image/png;base64,' + f.toString('base64'), () => '');
+  // block 1 of a chain that was made from a post shows the post. No answer: the plain picture, and only for a moment
+  let lost = false; const q = await p.params; if (q.n === '1') try { const t = await getTweetChain(decodeURIComponent(q.name)); if (t) return await drawTweet(t); } catch { lost = true; }
+  const b = lost ? null : await getBlock(p), mark = await readFile(join(process.cwd(), 'public/brand/mark-small-96.png')).then((f) => 'data:image/png;base64,' + f.toString('base64'), () => '');
   // the logo goes on top by itself: a picture inside an SVG is not drawn here
   // a finished block never changes, so its picture is kept for a long time. The plain one only for a moment
   return new ImageResponse(<div style={{ display: 'flex', width: '100%', height: '100%' }}><img src={'data:image/svg+xml;base64,' + Buffer.from(blockSvg(b, 'later')).toString('base64')} width={CARD.width} height={CARD.height} alt="" />{mark && <img src={mark} width={60} height={60} alt="" style={{ position: 'absolute', left: 50, top: 34 }} />}</div>, { ...CARD, headers: { 'Cache-Control': b ? 'public, max-age=86400, s-maxage=31536000, stale-while-revalidate=31536000' : 'public, max-age=0, s-maxage=20' } });

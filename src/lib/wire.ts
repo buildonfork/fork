@@ -1,4 +1,4 @@
-import { sha256Bytes } from './sha256';
+import { sha256Bytes } from './sha256'; import type { Post } from './this';
 /** The bytes of the chain: blocks and signed Solana transactions, read and written by hand. No clock, no network, so the tests can run all of it. */
 const enc = new TextEncoder(), dec = new TextDecoder();
 export const toHex = (b: Uint8Array) => { let o = ''; for (const v of b) o += v.toString(16).padStart(2, '0'); return o; };
@@ -76,14 +76,19 @@ export function readAct(t: Uint8Array): Act | null {
 }
 
 // ---- the card of a new app
-export type Card = { v: 1; slug: string; name: string; by: string; idea: string; about: string; rules: string[]; /** bytes of its state */ size: number; /** fingerprint of the page. null: the site draws this app itself */ page: string | null; /** fingerprint */ source: string; /** first byte of an action -> what people read after a name */ says: Record<string, string>; /** the number an app fails with -> a plain sentence */ no: Record<string, string>; height: { phone: number; wide: number }; keeper: string | null; try: { day: number; data: string }[] };
+export type Card = { v: 1; slug: string; name: string; by: string; idea: string; about: string; rules: string[]; /** bytes of its state */ size: number; /** fingerprint of the page. null: the site draws this app itself */ page: string | null; /** fingerprint */ source: string; /** first byte of an action -> what people read after a name */ says: Record<string, string>; /** the number an app fails with -> a plain sentence */ no: Record<string, string>; height: { phone: number; wide: number }; keeper: string | null; try: { day: number; data: string }[]; /** the app wears other names and colors on this chain, #rrggbb */ sides?: [string, string]; colors?: [string, string]; /** the post on X the chain was made of */ tweet?: Post };
+/** at most 14 letters, and none that turn the text around */
+export const isSides = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && v.every((t) => typeof t === 'string' && t.trim().length > 0 && [...t].length <= 14 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(t));
+export const isColors = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && v.every((t) => typeof t === 'string' && /^#[0-9a-f]{6}$/i.test(t));
+const isPost = (p: unknown): p is Post => { const o = p as Post | null; return !!o && typeof o === 'object' && [o.id, o.url, o.author, o.handle, o.text].every((t) => typeof t === 'string') && Number.isFinite(o.time) && typeof o.cut === 'boolean' && Array.isArray(o.pics) && o.pics.length <= 2 && o.pics.every((t) => typeof t === 'string'); };
+const MOST_CARD = 16384;
 /** reads card.json. Its words come from strangers: they are only ever shown as text. null if something in it does not fit */
 export function readCard(b: Uint8Array): Card | null {
   const text = (t: unknown, most: number): t is string => typeof t === 'string' && t.length > 0 && t.length <= most, words = (o: unknown, most: number) => !!o && typeof o === 'object' && Object.entries(o).every(([k, v]) => /^\d{1,10}$/.test(k) && text(v, most));
   try {
     const c = JSON.parse(dec.decode(b)) as Card, tall = (n: unknown) => Number.isInteger(n) && Number(n) >= 240 && Number(n) <= 1000;
-    return b.length <= 4096 && c?.v === 1 && /^[a-z][a-z0-9-]{1,23}$/.test(c.slug) && text(c.name, 24) && text(c.by, 30) && text(c.idea, 280) && text(c.about, 140) && Array.isArray(c.rules) && c.rules.length <= 6 && c.rules.every((r) => text(r, 160)) && Number.isInteger(c.size) && c.size > 0 && (c.page === null || isHex(c.page, 32)) && isHex(c.source, 32)
-      && words(c.says, 40) && words(c.no, 120) && !!c.height && tall(c.height.phone) && tall(c.height.wide) && (c.keeper === null || typeof c.keeper === 'string') && Array.isArray(c.try) && c.try.every((t) => Number.isInteger(t?.day) && /^([0-9a-f]{2}){1,127}$/.test(t.data)) ? c : null;
+    return b.length <= MOST_CARD && c?.v === 1 && /^[a-z][a-z0-9-]{1,23}$/.test(c.slug) && text(c.name, 24) && text(c.by, 30) && (c.tweet ? c.idea === '' || text(c.idea, 280) : text(c.idea, 280)) && (c.tweet ? c.about === '' || text(c.about, 140) : text(c.about, 140)) && Array.isArray(c.rules) && c.rules.length <= 6 && c.rules.every((r) => text(r, 160)) && Number.isInteger(c.size) && c.size > 0 && (c.page === null || isHex(c.page, 32)) && isHex(c.source, 32)
+      && words(c.says, 40) && words(c.no, 120) && !!c.height && tall(c.height.phone) && tall(c.height.wide) && (c.keeper === null || typeof c.keeper === 'string') && Array.isArray(c.try) && c.try.every((t) => Number.isInteger(t?.day) && /^([0-9a-f]{2}){1,127}$/.test(t.data)) && (c.sides === undefined || isSides(c.sides)) && (c.colors === undefined || isColors(c.colors)) && (c.tweet === undefined || isPost(c.tweet)) ? c : null;
   } catch { return null; }
 }
 

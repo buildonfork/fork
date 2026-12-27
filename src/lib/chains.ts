@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useSyncExternalStore } from 'react';
-import { CHAIN_URL } from './config'; import { address, oldKey, sign, signStart, theKey } from './key'; import { appId, appProgram, b58, fromB64, fromHex, pollText, readAct, readBlock, readBlocks, readCard, toB64, toHex, type AnyKind, type Card, type Data, type Kind, type Raw } from './wire'; import { sha256Bytes } from './sha256';
+import { CHAIN_URL } from './config'; import { address, oldKey, sign, signStart, theKey } from './key'; import { appId, appProgram, b58, fromB64, fromHex, pollText, readAct, readBlock, readBlocks, readCard, toB64, toHex, type AnyKind, type Card, type Data, type Kind, type Raw } from './wire'; import { sha256Bytes } from './sha256'; import type { Tweet } from './this';
 /** The only source of what the site shows. Everything comes from the chain server, block by block, and every block is checked for its hash and its parent before anybody sees it. Reading answers at once from memory; what is missing is fetched, and useLive() draws again when it is there. */
 export type Links = { website?: string; x?: string; telegram?: string; discord?: string };
 export const STARS = ['wall', 'crown', 'island', 'arena'] as const; export type Star = (typeof STARS)[number];
 export type Template = Star | 'guestbook' | 'pixels' | 'chess' | 'polls' | 'leaderboard' | 'clicker' | 'trivia' | 'names';
-export type Info = { /** the coin on Solana this chain was launched with */ coin?: { mint: string; pool: string; wallet: string } | null; /** a hard fork: on the new chain where it came from, on the old one the split that is going on. undefined = not open on this server. */ split?: { id: string; from?: string; block?: number; state?: string; at?: number } | null; slug: string; name: string; ticker: string; message: string; by: string; born: number; blockTime: 1 | 2 | 5; free: number; apps: string[]; colors: number; parent: { slug: string; block: number; hash: string } | null; /** the chain id, hex */ id: string; /** the exact JSON text the id is made from */ settings: string; height: number; hash: string; lastTime: number; status: 'live' | 'asleep'; people: number; today: number; actions: number; about: string; pic?: string | null; links?: Links | null; /** holders of $FORK make the blocks of this chain. The fields after it are only there then */ holders?: boolean; /** the coin on Solana */ mint?: string; /** whole coins somebody needs */ min?: number; /** blocks */ madeBy?: { holders: number; fork: number }; /** makers right now */ online?: number; /** the coin that is the gas of this chain. price (of one action) and burned are base units */ gas?: Gas | null; /** the apps that came in through a block, in the order they came */ added?: AddedRow[] };
+export type Info = { /** the coin on Solana this chain was launched with */ coin?: { mint: string; pool: string; wallet: string } | null; /** a hard fork: on the new chain where it came from, on the old one the split that is going on. undefined = not open on this server. */ split?: { id: string; from?: string; block?: number; state?: string; at?: number } | null; slug: string; name: string; ticker: string; message: string; by: string; born: number; blockTime: 1 | 2 | 5; free: number; apps: string[]; colors: number; parent: { slug: string; block: number; hash: string } | null; /** the chain id, hex */ id: string; /** the exact JSON text the id is made from */ settings: string; height: number; hash: string; lastTime: number; status: 'live' | 'asleep'; people: number; today: number; actions: number; about: string; pic?: string | null; links?: Links | null; /** holders of $FORK make the blocks of this chain. The fields after it are only there then */ holders?: boolean; /** the coin on Solana */ mint?: string; /** whole coins somebody needs */ min?: number; /** blocks */ madeBy?: { holders: number; fork: number }; /** makers right now */ online?: number; /** the coin that is the gas of this chain. price (of one action) and burned are base units */ gas?: Gas | null; /** the apps that came in through a block, in the order they came */ added?: AddedRow[]; /** the post this chain was made of, read from the card of its first app. */ tweet?: Tweet | null };
 /** a new app on a chain. id, program, card: fingerprints in hex. vote: its poll in ballot, 0 = put in by Fork without a vote. block: the one it came in with */
 export type AddedRow = { i: number; id: string; slug: string; name: string; by: string; program: string; card: string; size: number; vote: number; block: number; paused: boolean };
 export type Gas = { mint: string; price: string; decimals: number; burned: string; burns: number };
@@ -50,22 +50,37 @@ const ids = new Map<string, string>(), idOf = (a: AddedRow) => { const k = a.pro
 /** the new apps the server names, without those whose id does not stand for their files */
 const rows = (l?: AddedRow[]) => { const o = (l ?? []).filter((a) => [a?.id, a?.program, a?.card].every((h) => /^[0-9a-f]{64}$/.test(h)) && idOf(a) === a.id).map((a) => ({ ...a, slug: String(a.slug), name: String(a.name), by: String(a.by), paused: !!a.paused })); return o.length ? o : undefined; };
 /** puts an answer of the server into memory. A chain stays the same object for as long as the page is open */
-function put(i: Info): Rec {
+function put(i: Info, /** it stands in the list of the server */ listed = true): Rec {
   const old = recs.get(i.slug), { apps, pic, links, added, ...rest } = i, next = { ...rest, added: rows(added), apps: apps.map((a) => a + '-' + i.slug), pic: pic ?? old?.x.pic, links: links ?? undefined, mine: !!address() && i.by === address() };
   if (old && old.x.id === i.id) { const keep = old.live && old.live.readyState === 1 && old.x.height > 0 ? { height: Math.max(old.x.height, 0), hash: old.x.hash, lastTime: old.x.lastTime } : null; if (JSON.stringify(old.x) !== JSON.stringify({ ...old.x, ...next, ...keep })) { Object.assign(old.x, next, keep); tell(); } if (old.upto >= 0 && old.seen !== i.actions) void actions(old); else if (old.upto >= 0 && !keep) old.upto = Math.max(old.upto, i.height); old.seen = i.actions; return old; }
-  old?.live?.close(); const r: Rec = { x: next as Chain, blocks: new Map(), acts: [], at: new Map(), ids: new Set(), upto: -1, seen: i.actions, asking: null, pages: new Map(), want: 0, live: null, heard: 0, hold: 0, names: new Map(), opens: [], touched: new Map(), asked: [], pend: [], bad: '' }; recs.set(i.slug, r); if (!order.includes(i.slug)) order.push(i.slug); tell(); return r;
+  old?.live?.close(); const r: Rec = { x: next as Chain, blocks: new Map(), acts: [], at: new Map(), ids: new Set(), upto: -1, seen: i.actions, asking: null, pages: new Map(), want: 0, live: null, heard: 0, hold: 0, names: new Map(), opens: [], touched: new Map(), asked: [], pend: [], bad: '' }; recs.set(i.slug, r); if (listed && !order.includes(i.slug)) order.push(i.slug); tell(); return r;
 }
 let last = 0, busy = false;
 async function refresh() {
   if (busy) return; busy = true; last = Date.now();
-  try { let l = (await (await ask(recs.size ? '/chains?slim' : '/chains')).json()) as Info[]; if (l.some((i) => recs.get(i.slug)?.x.id !== i.id)) l = await (await ask('/chains')).json(); /* the pictures only come along when there is a new chain */ order = l.map((i) => i.slug); for (const s of recs.keys()) if (!order.includes(s)) { recs.get(s)!.live?.close(); recs.delete(s); } l.forEach(put); if (state !== 'on') { state = 'on'; tell(); } } catch { if (state !== 'off') { state = 'off'; tell(); } } finally { busy = false; }
+  try { let l = (await (await ask(recs.size ? '/chains?slim' : '/chains')).json()) as Info[]; if (l.some((i) => recs.get(i.slug)?.x.id !== i.id)) l = await (await ask('/chains')).json(); /* the pictures only come along when there is a new chain */ order = l.map((i) => i.slug); for (const s of recs.keys()) if (!order.includes(s) && !ones.has(s)) { recs.get(s)!.live?.close(); recs.delete(s); } l.forEach((i) => put(i)); if (state !== 'on') { state = 'on'; tell(); } askOnes(); } catch { if (state !== 'off') { state = 'off'; tell(); } } finally { busy = false; }
 }
+// ---- chains that are not in the list, like those made of a post: each one is asked for by its name, while a page uses it
+type One = { users: number; at: number; busy: boolean; /** the server said there is no such chain */ none: boolean }; const ones = new Map<string, One>(), oneOf = (slug: string) => { let o = ones.get(slug); if (!o) ones.set(slug, (o = { users: 0, at: 0, busy: false, none: false })); return o; };
+const isSlug = (t: string) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(t);
+async function askOne(slug: string, o: One) {
+  o.busy = true; o.at = Date.now();
+  try { const i = (await (await ask('/c/' + slug)).json()) as Info; if (!order.includes(slug)) put(i, false); }
+  catch (e) { /* only a 404 means there is none. Everything else is asked again */ if ((e as { status?: number }).status === 404 && !order.includes(slug)) { o.none = true; recs.get(slug)?.live?.close(); recs.delete(slug); tell(); } } finally { o.busy = false; }
+}
+function askOnes() { if (state !== 'on' || document.hidden) return; const t = Date.now(); for (const [slug, o] of ones) { const r = recs.get(slug); if (!order.includes(slug) && !o.busy && !o.none && t - o.at > (r ? 5000 : 2000) && (!r || o.users > 0 || t - r.want < 10e3)) void askOne(slug, o); } }
+/** a page uses this chain, also when it is not in the list. Gives back how to stop */
+export function hold(slug: string): () => void { if (!isSlug(slug)) return () => {}; const o = oneOf(slug); o.users++; if (o.none) { o.none = false; o.at = 0; tell(); } askOnes(); return () => { o.users--; }; }
+/** asks for a chain that may not be in the list, without holding it */
+export function seek(slug: string): void { if (isSlug(slug) && !recs.has(slug) && !ones.has(slug)) { oneOf(slug); askOnes(); } }
+/** true when there is surely no chain with this name */
+export const noSuch = (slug: string) => !isSlug(slug) || !!ones.get(slug)?.none;
 /** only a few chains can be followed block by block at the same time: the browser allows six open lines */
 const LINES = 3, QUIET = 45e3;
 /** the page is back on the screen: lines that were quiet for longer than a block takes are opened again */
 const back = () => { if (document.hidden) return; const t = Date.now(); for (const r of recs.values()) if (r.live && r.x.status === 'live' && t - r.heard > 12e3) { r.live.close(); r.live = null; } last = 0; tick(); };
 function tick() {
-  const t = Date.now(); if (t - last > (state === 'on' ? 5000 : 3000) && !document.hidden) void refresh(); if (state !== 'on') return;
+  const t = Date.now(); if (t - last > (state === 'on' ? 5000 : 3000) && !document.hidden) void refresh(); if (state !== 'on') return; askOnes();
   const l = [...recs.values()], on = l.filter((r) => r.live), next = l.filter((r) => !r.live && t > r.hold && t - r.want < 3000).sort((a, b) => b.want - a.want);
   // an iPhone can keep a dead line that looks open: a chain that is awake is never quiet for 45 seconds
   for (const r of on) if (r.x.status === 'live' && t - r.heard > QUIET) { r.live!.close(); r.live = null; } else if (r.live!.readyState === 2 || (t - r.want > 60e3 && r.x.status === 'live')) { if (r.live!.readyState === 2) r.hold = t + 4000 + Math.random() * 4000; r.live!.close(); r.live = null; }
@@ -158,7 +173,9 @@ export const firstOwn = (x: Chain) => (x.parent ? x.parent.block + 1 : 1);
 export const height = (x: Chain) => x.height;
 export const chain = (slug: string): Chain | undefined => recs.get(slug)?.x;
 export const allChains = (): Chain[] => order.flatMap((s) => recs.get(s)?.x ?? []);
-const above = (x: Chain) => (x.parent ? recs.get(x.parent.slug) : undefined);
+/** those too that are not in the list, as far as a page asked for them */
+export const everyChain = (): Chain[] => [...recs.values()].map((r) => r.x);
+const above = (x: Chain) => { if (!x.parent) return; const p = recs.get(x.parent.slug); /* the parent may be a chain that is not in the list */ if (!p && state === 'on' && isSlug(x.parent.slug)) oneOf(x.parent.slug); return p; };
 /** says that somebody is looking at this chain, so its blocks come in live */
 export const watch = (x: Chain) => { const r = recs.get(x.slug); if (r) { r.want = Date.now(); if (r.upto < 0 && going) void actions(r); } };
 /** a block, or undefined while it is on its way */
@@ -206,7 +223,7 @@ export async function doAct(x: Chain, a: { app: string; kind?: string; say?: str
 }
 export type Form = { name: string; slug: string; ticker: string; message: string; about?: string; blockTime: 1 | 2 | 5; free: number; pic?: string; links?: Links; parent?: { slug: string; block: number } };
 /** starts a real chain. Throws a plain sentence if the server says no */
-export async function startChain(f: Form, /** the coin it was launched with */ mint?: string): Promise<Chain> { begin(); const i = (await post(mint ? '/coin/start' : '/chains', { ...(mint && { mint }), ...f, ...(await signStart(f.slug, f.name, f.message)) })) as Info, r = put(i); order = [i.slug, ...order.filter((s) => s !== i.slug)]; r.want = Date.now(); void actions(r); tell(); return r.x; }
+export async function startChain(f: Form, /** the coin it was launched with */ mint?: string): Promise<Chain> { begin(); const i = (await post(mint ? '/coin/start' : '/chains', { ...(mint && { mint }), ...f, ...(await signStart(f.slug, f.name, f.message)) })) as Info, apart = recs.has(i.slug) && !order.includes(i.slug), r = put(i); if (!apart) order = [i.slug, ...order.filter((s) => s !== i.slug)]; r.want = Date.now(); void actions(r); tell(); return r.x; }
 
 // ---- words
 export const num = (n: number) => n.toLocaleString('en-US');

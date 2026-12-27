@@ -8,8 +8,8 @@ export const BALLOT = 'ballot';
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; }, bytes = (hex) => Buffer.from(hex, 'hex'), short = (t) => { const b = Buffer.from(t, 'latin1'); return Buffer.concat([Buffer.from([b.length]), b]); };
 /** where a new app lives: its program and its state */
 export const placeOf = (id) => ({ program: sha('fork app ', bytes(id)), state: sha('fork state ', bytes(id)) });
-const APPS = { program: sha('fork app apps'), state: sha('fork state apps') };
-function ownTx(c, h, place, data) { const stamp = Buffer.alloc(32); c.chainId.copy(stamp, 0, 0, 24); stamp.writeBigUInt64LE(c.number(), 24); const m = Buffer.concat([Buffer.from([1, 0, 1, 3]), h.key, place.state, place.program, stamp, Buffer.from([1, 2, 2, 0, 1, data.length]), data]); return Buffer.concat([Buffer.from([1]), h.sign(m), m]); }
+export const APPS = { program: sha('fork app apps'), state: sha('fork state apps') };
+export function ownTx(c, h, place, data) { const stamp = Buffer.alloc(32); c.chainId.copy(stamp, 0, 0, 24); stamp.writeBigUInt64LE(c.number(), 24); const m = Buffer.concat([Buffer.from([1, 0, 1, 3]), h.key, place.state, place.program, stamp, Buffer.from([1, 2, 2, 0, 1, data.length]), data]); return Buffer.concat([Buffer.from([1]), h.sign(m), m]); }
 export const addData = ({ program, card, size, vote, name, by }) => { const v = Buffer.alloc(2); v.writeUInt16LE(vote); return Buffer.concat([Buffer.from([8]), bytes(program), bytes(card), u32(size), v, short(name), Buffer.from(by, 'latin1')]); };
 export const pauseData = (id, on) => Buffer.concat([Buffer.from([9]), bytes(id), Buffer.from([on ? 1 : 0])]);
 export const openData = (id, ends) => { const b = Buffer.alloc(41); b[0] = 1; bytes(id).copy(b, 1); b.writeBigInt64LE(BigInt(ends), 33); return b; };

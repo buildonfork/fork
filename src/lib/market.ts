@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'; import { CHAIN_URL } from './config'; import { solana } from './burn'; import { budget, message, pack } from './solana-tx'; import { bagOf, cpOf, feeIx, feeVaultOf, poolFeeIx } from './split-tx'; import { latest, through } from './split'; import type { Wallet } from './holder';
+import { useEffect, useState } from 'react'; import { CHAIN_URL } from './config'; import { BRAND } from './brand'; import { solana } from './burn'; import { budget, message, pack } from './solana-tx'; import { bagOf, cpOf, feeIx, feeVaultOf, poolFeeIx } from './split-tx'; import { latest, through } from './split'; import type { Wallet } from './holder';
 /** Coins with a price, read from Solana by our server. */
 export type CoinNow = { slug: string; name: string; ticker: string; mint: string; /** path on the chain server, '' = it has none */ pic: string; born: number; /** who launched it */ wallet: string; /** SOL for one coin */ price: number; supply: number; /** market cap in SOL */ cap: number; graduated: boolean; /** SOL */ raised: number; goal: number; /** 0.1 = 10% up. null = not known yet */ change: number | null; /** true: against a day ago. false: since the launch */ day: boolean; /** 40 prices over the last day, or since the launch */ line: number[] };
 export type Market = { /** ms of the last look */ at: number; /** dollars for one SOL, 0 = unknown */ usd: number; coins: CoinNow[] };
@@ -18,7 +18,9 @@ function usePoll<T>(key: string, ask: (old: T | null) => Promise<T>, ms = 4000):
 export const useMarket = () => usePoll<Market>('all', () => get<Market>('/market'));
 /** one coin. After the first time only the newest candles are asked for, and everything again while old trades are being read */
 export const useCoin = (slug: string) => usePoll<OneCoin>(slug, async (old) => { const all = !old || old.filling, last = old?.candles.at(-1)?.[0] ?? 0, n = await get<OneCoin>(`/c/${slug}/market${all ? '' : `?from=${last}`}`); return all ? n : { ...n, candles: [...old.candles.filter((c) => c[0] < last), ...n.candles] }; });
-export const pictureOf = (c: Pick<CoinNow, 'pic'>) => (c.pic ? CHAIN_URL + c.pic : '/icon.png');
+/** our own coin, by its address: a name can be copied, an address can't */
+export const isOurs = (c: Pick<CoinNow, 'mint'>) => c.mint === BRAND.mint;
+export const pictureOf = (c: Pick<CoinNow, 'pic' | 'mint'>) => (c.pic ? CHAIN_URL + c.pic : isOurs(c) ? '/brand/coin.webp' : '/icon.png');
 
 // ---- numbers
 const few = (n: number) => (!n ? '0' : n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2));

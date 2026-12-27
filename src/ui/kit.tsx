@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react'; import Link from 'next/link';
 import { stage } from '@/gl/stage'; import type { CoreScene } from '@/gl/portrait'; import { Flip, State, useMounted, useTick } from './parts'; import { useSite } from './site';
-import { allChains, begin, chain, height, net, num, retry, useLive, usedToday, type Chain } from '@/lib/chains'; import { useFuel } from '@/lib/fuel'; import { sfx } from '@/lib/sound';
+import { allChains, begin, chain, height, hold, net, noSuch, num, retry, useLive, usedToday, type Chain } from '@/lib/chains'; import { useFuel } from '@/lib/fuel'; import { sfx } from '@/lib/sound';
 
 export const useLaunched = useLive;
 /** a chain by its name. "wait" until the server has answered */
-export function useChain(slug: string): Chain | 'wait' | null { useLive(); const m = useMounted(); useEffect(() => { begin(); }, []); const c = m ? chain(slug) : undefined; return c ?? (m && net() !== 'wait' ? null : 'wait'); }
+export function useChain(slug: string): Chain | 'wait' | null { useLive(); const m = useMounted(); useEffect(() => { begin(); return hold(slug); }, [slug]); const c = m ? chain(slug) : undefined; return c ?? (m && (net() === 'off' || (net() === 'on' && noSuch(slug))) ? null : 'wait'); }
 
 /** the chain server can't be reached, with a way to ask again */
 export function Unreachable({ top, dark }: { top?: boolean; dark?: boolean }) { return <State top={top} dark={dark} kind="error" title="The chain server can’t be reached." text="Nothing is lost, the blocks are kept there. Try again in a moment." action={<button className="btn" onClick={() => retry()}>Try again</button>} />; }

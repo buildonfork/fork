@@ -1,18 +1,20 @@
 'use client';
 import { useEffect } from 'react';
-import { allChains, ask, cardOf, claimed, cut, doAct, fileOf, me, nameOf, newApp, tell, touched, useLive, watch, type AddedRow, type Chain } from './chains'; import { appProgram, readCard, toHex, unb58, type Card } from './wire'; import { history } from '@/star/history';
+import { ask, cardOf, claimed, cut, doAct, everyChain, fileOf, me, nameOf, newApp, seek, tell, touched, useLive, watch, type AddedRow, type Chain } from './chains'; import { appProgram, readCard, toHex, unb58, type Card } from './wire'; import { history } from '@/star/history'; import TUG from '../../chain/builds/out/tug-of-war/card.json';
 /** The apps that came into a chain through a block: their cards, their state, and doing something in them. Names and words in a card come from strangers, so they are only ever shown as text. */
 export { cardOf, fileOf } from './chains'; export type { Card } from './wire';
 /** one row of Info.added. words: its card (rules, says, height, page ...), null while it is on its way */
 export type Added = AddedRow & { readonly words: Card | null };
 const kept = new WeakMap<AddedRow, Added>(), NONE: Added[] = [], lists = new WeakMap<AddedRow[], Added[]>();
-const whole = (r: AddedRow): Added => { let a = kept.get(r); if (!a) kept.set(r, (a = Object.defineProperty({ ...r }, 'words', { get: () => cardOf(r.card), enumerable: true }) as Added)); return a; };
+/** the post was removed, and its card with it. The app goes on with the names and colors the chain still knows. The words are those of the app itself */
+const lost = new WeakMap<object, Card>(), without = (t: NonNullable<Chain['tweet']>): Card => { let c = lost.get(t); if (!c) lost.set(t, (c = { ...(TUG as unknown as Card), idea: '', about: '', says: { 1: `pulled for ${t.sides[0]}`, 2: `pulled for ${t.sides[1]}` }, sides: t.sides, colors: t.colors })); return c; };
+const whole = (x: Chain, r: AddedRow): Added => { let a = kept.get(r); if (!a) kept.set(r, (a = Object.defineProperty({ ...r }, 'words', { get: () => (x.tweet?.gone && x.tweet.card === r.card ? without(x.tweet) : cardOf(r.card)), enumerable: true }) as Added)); return a; };
 /** the new apps of a chain, in the order they came. Call useLive() in the component */
-export function addedOf(x: Chain | undefined): Added[] { const l = x?.added; if (!l) return NONE; let o = lists.get(l); if (!o) lists.set(l, (o = l.map(whole))); return o; }
+export function addedOf(x: Chain | undefined): Added[] { const l = x?.added; if (!l) return NONE; let o = lists.get(l); if (!o) lists.set(l, (o = l.map((r) => whole(x!, r)))); return o; }
 /** one new app, by its id or its slug */
-export const addedIn = (x: Chain | undefined, id: string): Added | undefined => { const r = x && newApp(x, id); return r && whole(r); };
+export const addedIn = (x: Chain | undefined, id: string): Added | undefined => { const r = x && newApp(x, id); return r && whole(x, r); };
 /** the app behind the address /apps/<slug>-<chain>. Both can hold a "-", so the chains that are there decide */
-export function addedAt(at: string): { x: Chain; a: Added } | undefined { for (const x of allChains()) if (at.endsWith('-' + x.slug)) { const slug = at.slice(0, -x.slug.length - 1), r = x.added?.findLast((q) => q.slug === slug); if (r) return { x, a: whole(r) }; } }
+export function addedAt(at: string): { x: Chain; a: Added } | undefined { for (const x of everyChain()) if (at.endsWith('-' + x.slug)) { const slug = at.slice(0, -x.slug.length - 1), r = x.added?.findLast((q) => q.slug === slug); if (r) return { x, a: whole(x, r) }; } /* the chain of a post is not in the list: its game is looked for by the name of the chain */ if (at.startsWith('tug-of-war-')) seek(at.slice(11)); }
 /** the part in front of -<chain>, the way doAct and history want it */
 export const pathOf = (x: Chain, a: { slug: string }) => `${a.slug}-${x.slug}`;
 

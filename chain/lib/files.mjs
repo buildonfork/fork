@@ -1,4 +1,4 @@
-// The files of new apps: program, page, source and card, each named by its fingerprint. Written once, never changed, never deleted. See docs/BUILD.md
+// The files of new apps: program, page, source and card, each named by its fingerprint. Written once and never changed. Only the card of a post goes, when the post has to go. See docs/BUILD.md
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'; import { join } from 'node:path';
 import { sha } from './bytes.mjs'; import { safe } from './store.mjs';
 export const MOST = { program: 65536, state: 131072, page: 200 * 1024, card: 4096, source: 1 << 20 };
@@ -8,13 +8,14 @@ export function save(dir, name, data) { const t = join(dir, `.new-${name}`); saf
 export const idOf = (program, card) => sha(Buffer.from(program, 'hex'), Buffer.from(card, 'hex')).toString('hex');
 
 export class Files {
-  constructor(dir) { this.dir = dir; mkdirSync(dir, { recursive: true }); for (const n of readdirSync(dir)) if (n.startsWith('.new-')) rmSync(join(dir, n)); }
+  constructor(dir) { this.dir = dir; /** cards that were taken away -> what is left of them */ this.gone = new Map(); mkdirSync(dir, { recursive: true }); for (const n of readdirSync(dir)) if (n.startsWith('.new-')) rmSync(join(dir, n)); }
   /** keeps the bytes and answers their fingerprint */
   put(bytes) { const print = sha(bytes).toString('hex'); if (!this.get(print)) save(this.dir, print, bytes); return print; }
+  drop(print) { if (PRINT.test(print)) rmSync(join(this.dir, print), { force: true }); }
   /** the bytes with this fingerprint. null = not here, or not the right ones any more */
   get(print) { if (!PRINT.test(print)) return null; let b; try { b = readFileSync(join(this.dir, print)); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } return sha(b).toString('hex') === print ? b : null; }
   /** the card of an app, when all of its files are here. Throws a sentence that names the one that is not */
-  card(print) { const need = (what, p) => { const b = this.get(p); if (!b) throw new Error(`${what} of an app is missing, or it is not the right one: ${p}`); return b; }, card = JSON.parse(need('the card', print).toString('utf8')); if (card.page) need('the page', card.page); need('the source', card.source); return card; }
+  card(print) { const need = (what, p) => { const b = this.get(p); if (!b) throw new Error(`${what} of an app is missing, or it is not the right one: ${p}`); return b; }, card = this.gone.get(print) ?? JSON.parse(need('the card', print).toString('utf8')); if (card.page) need('the page', card.page); need('the source', card.source); return card; }
 }
 
 const plain = (t, most) => typeof t === 'string' && t.length <= most && /^[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?$/.test(t);

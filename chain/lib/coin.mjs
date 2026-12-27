@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:f
 import { join } from 'node:path';
 import { b58, sha, unb58 } from './bytes.mjs'; import { Say, face } from './rules.mjs'; import { safe } from './store.mjs';
 export const LAUNCHLAB = 'LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj', WSOL = 'So11111111111111111111111111111111111111112';
-const POOL = Buffer.from([247, 237, 227, 245, 215, 195, 222, 70]), HOLD = 15 * 60000, DAY = 864e5, MAX_PIC = 200 * 1024, MAX_WAITING = 300, KIND = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+const POOL = Buffer.from([247, 237, 227, 245, 215, 195, 222, 70]), HOLD = 15 * 60000, /** a coin that joins a chain: the signature of a wallet is too old by then */ HOLD_JOIN = 3 * 60000, DAY = 864e5, MAX_PIC = 200 * 1024, MAX_WAITING = 300, KIND = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
 
 // ---- the address of a pool
 const P = 2n ** 255n - 19n, mod = (a) => ((a % P) + P) % P, pow = (a, e) => { let r = 1n; for (a = mod(a); e; e >>= 1n) { if (e & 1n) r = (r * a) % P; a = (a * a) % P; } return r; }, D = mod(-121665n * pow(121666n, P - 2n));
@@ -60,17 +60,17 @@ export class Coins {
   waiting() { return [...this.all.values()].filter((c) => !this.chain.has(c.mint)); }
   held() { const now = Date.now(); return this.waiting().filter((c) => c.until > now && !c.split); }
   /** nobody else may take the slug while a person signs, or while a hard fork holds it. by: the same browser may, for example when the person said no in the wallet and tries again */
-  free(slug, mint = '', by = '', split = '') { const s = this.split(slug); if (s && s !== split) throw new Say(`The name ${slug} is kept for a hard fork. Pick another one.`, 409); if (this.held().some((c) => c.slug === slug && c.mint !== mint && !(by && c.by === by))) throw new Say(`Somebody is launching a coin with the name ${slug} right now. Pick another one.`, 409); }
+  free(slug, mint = '', by = '', split = '', join = false) { const s = this.split(slug); if (s && s !== split) throw new Say(`The name ${slug} is kept for a hard fork. Pick another one.`, 409); if (this.held().some((c) => c.slug === slug && c.mint !== mint && !(by && c.by === by))) throw new Say(join ? 'Somebody is launching this coin right now. Look again in a few minutes.' : `Somebody is launching a coin with the name ${slug} right now. Pick another one.`, 409); }
   /** the pool account as Solana has it, or null */
   async pool(mint, commitment) { const r = await this.solana.ask('getAccountInfo', [poolOf(mint), { encoding: 'base64', commitment }]); if (!r || !('value' in r)) throw new Say('Solana does not answer right now. Try again in a minute.', 503); return r.value; }
   /** taken(): throws when the chain could not start with this slug. Asked again after Solana answered */
   async prepare({ coin, pic }, taken) {
     const { mint } = coin, look = () => {
-      taken(); this.free(coin.slug, mint, coin.by, coin.split); const old = this.all.get(mint); if (old && (old.wallet !== coin.wallet || old.split !== coin.split)) throw new Say('This coin is prepared by another wallet.', 409); if (this.chain.has(mint) || old?.there) throw new Say('This coin is already launched, so nothing about it can be changed.', 409);
+      taken(); this.free(coin.slug, mint, coin.by, coin.split, coin.join); const old = this.all.get(mint); if (old && (old.wallet !== coin.wallet || old.split !== coin.split)) throw new Say('This coin is prepared by another wallet.', 409); if (this.chain.has(mint) || old?.there) throw new Say('This coin is already launched, so nothing about it can be changed.', 409);
       if (!old && this.waiting().filter((c) => !c.there).length >= MAX_WAITING) throw new Say('Many people are launching a coin right now. Try again later.', 503); return old;
     };
     // a coin that is already on Solana belongs to somebody: its picture and texts stay as they are
-    look(); if (await this.pool(mint, 'processed')) throw new Say('This coin is already launched, so nothing about it can be changed.', 409); const old = look(), now = Date.now(), c = { ...coin, made: now, until: now + HOLD, there: false };
+    look(); if (await this.pool(mint, 'processed')) throw new Say('This coin is already launched, so nothing about it can be changed.', 409); const old = look(), now = Date.now(), c = { ...coin, made: now, until: now + (coin.join ? HOLD_JOIN : HOLD), there: false };
     // the new try takes the place of the earlier ones from this browser
     for (const q of this.held()) if (c.by && q.by === c.by && q.mint !== mint) this.save({ ...q, until: now });
     this.write(`${mint}.${c.type}`, pic); this.save(c); if (old && old.type !== c.type) rmSync(join(this.dir, `${mint}.${old.type}`), { force: true }); return { uri: `${this.url}/coin/${mint}.json`, slug: c.slug, name: c.name, ticker: c.ticker, until: c.until };

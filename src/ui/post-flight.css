@@ -1,0 +1,31 @@
+/* a post becomes block 1. Only transform, opacity and clip-path move */
+.pf{position:fixed;inset:0;z-index:900;background:var(--page);overflow:hidden;contain:strict;animation:pf-in .28s ease-out backwards;touch-action:none;cursor:default;user-select:none;-webkit-user-select:none}@keyframes pf-in{from{opacity:0}}
+.pf-measure{position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;letter-spacing:-.015em}
+.pf-room{position:absolute;inset:0;display:grid;place-items:center;perspective:1700px;perspective-origin:50% 46%}
+.pf-fly,.pf-eye,.pf-block,.pf-hang{width:var(--w);height:var(--h);transform-style:preserve-3d;will-change:transform}
+/* the point the eye turns around: the middle of the finished block */
+.pf-eye{transform-origin:50% calc(100% - var(--face)/2) calc(var(--d)/-2)}
+.pf i,.pf-front>span{display:block;position:absolute}
+/* front */
+.pf-front{position:absolute;inset:0}.pf-sheet{inset:0;background:var(--dark);transform-origin:50% 100%;box-shadow:inset 1px 0 0 var(--line),inset -1px 0 0 var(--line);will-change:transform}
+.pf-rule{left:0;right:0;height:2px;will-change:transform}.pf-rule b{position:absolute;inset:0;overflow:hidden;background:var(--ink);opacity:.075}.pf-rule i{inset:0;background:linear-gradient(90deg,transparent,var(--moon),transparent);transform:translateX(-101%)}
+/* nothing to read yet: light runs along the empty lines */
+.pf[data-empty] .pf-rule b{opacity:.5;background:rgba(236,234,226,.2)}
+.pf-line{left:var(--pad);right:var(--pad);overflow:hidden;transform-origin:50% 0;white-space:nowrap;color:var(--ink);will-change:transform}.pf-line>span{position:absolute;left:0;right:0;white-space:pre-wrap;overflow-wrap:anywhere;letter-spacing:-.015em}.pf-line[data-cut]{-webkit-mask:linear-gradient(90deg,#000 30%,transparent);mask:linear-gradient(90deg,#000 30%,transparent)}
+.pf-head{font-size:18px;text-overflow:ellipsis}.pf-head b{font-weight:600}.pf-head em{font-style:normal;color:var(--soft);margin-left:4px}.pf-foot{font-size:15px;color:var(--soft)}
+.pf-pic img{position:absolute;left:0;width:100%;height:130px;object-fit:cover}
+.pf-light{position:absolute;inset:0;opacity:0}.pf-light span{position:absolute;left:0;right:0;height:2px}.pf-a,.pf-b{top:0;height:2px;width:50%}.pf-a{left:0;background:var(--a);transform-origin:0 50%;transform:scaleX(0)}.pf-b{right:0;background:var(--b);transform-origin:100% 50%;transform:scaleX(0)}
+/* the number is cut out of thicker lines, like on a bank note */
+.pf-one{position:absolute;right:var(--pad);bottom:0;height:var(--face);width:calc(var(--face)*.8);clip-path:inset(100% 0 0 0);display:grid;place-items:center;background:var(--dark)}.pf-one b{font:500 calc(var(--face)*1.12)/var(--face) var(--mono);font-stretch:100%;font-feature-settings:"zero" 0;color:var(--moon)}
+.pf-base{position:absolute;left:0;right:0;top:100%;height:var(--base);margin-top:-1px;background:var(--dark2);box-shadow:inset 0 1px 0 rgba(236,234,226,.4);display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 var(--pad);color:var(--ink);opacity:0;white-space:nowrap;font-size:calc(var(--base)*.4)}.pf-base b{font-weight:600;overflow:hidden;text-overflow:ellipsis}.pf-hash{font-size:calc(var(--base)*.36);color:var(--soft);clip-path:inset(0 100% 0 0)}
+/* the other faces of the block */
+.pf-solid{opacity:0}.pf-side,.pf-left{top:calc(var(--h) - var(--face));height:calc(var(--face) + var(--base) - 1px);width:var(--d);background:linear-gradient(90deg,transparent,rgba(18,18,17,.72)),linear-gradient(0deg,#232321 var(--base),transparent 0),repeating-linear-gradient(180deg,transparent 0 calc(var(--p)/2 - 1px),rgba(236,234,226,.52) 0 calc(var(--p)/2 + 1px),transparent 0 var(--p)),#161615}
+.pf-side{left:100%;transform-origin:0 50%;transform:rotateY(90deg)}.pf-left{right:100%;transform-origin:100% 50%;transform:rotateY(-90deg)}.pf-back{left:0;right:0;top:calc(var(--h) - var(--face));height:calc(var(--face) + var(--base) - 1px);background:#1A1A18;transform:translateZ(calc(var(--d)*-1))}
+.pf-press,.pf-lid{position:absolute;left:0;right:0;top:0;height:0;transform-style:preserve-3d;will-change:transform}.pf-lf{opacity:0;left:0;right:0;bottom:0;height:var(--lid);background:var(--ink)}
+.pf-rg{left:100%;bottom:0;width:var(--d);height:var(--lid);background:linear-gradient(90deg,#A8A498,#6E6B62);transform-origin:0 50%;transform:rotateY(90deg)}
+.pf-top{left:0;right:0;bottom:var(--lid);height:var(--d);transform-origin:50% 100%;transform:rotateX(90deg);background:repeating-linear-gradient(0deg,rgba(28,28,27,.42) 0 1.5px,transparent 1.5px calc(var(--d)/13)),#EDE6D5}
+/* the road: one place after the other, empty until there is a block for it */
+.pf-ground{position:absolute;left:0;top:calc(100% + var(--base) - 1px);width:var(--w);height:0;transform-style:preserve-3d}.pf-ground i{opacity:0;left:0;width:var(--w);height:var(--d);bottom:0;transform-origin:50% 100%}
+.pf-road{height:calc(var(--d)*9)!important;transform:rotateX(90deg);background:repeating-linear-gradient(90deg,rgba(236,234,226,.4) 0 1px,transparent 1px 13px);-webkit-mask:linear-gradient(0deg,#000,transparent);mask:linear-gradient(0deg,#000,transparent)}
+.pf-next{transform:translateZ(calc(var(--k)*var(--d)*-1.32)) rotateX(90deg);background:var(--page);box-shadow:inset 0 0 0 2px rgba(236,234,226,.6)}
+.pf-shade{transform:rotateX(90deg);background:rgba(0,0,0,.7);box-shadow:0 0 46px 22px rgba(0,0,0,.62)}

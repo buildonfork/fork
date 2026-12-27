@@ -5,8 +5,8 @@ export type Wrong = { /** the block */ n: number; /** the number the engine give
 /** n: the block, on the chain called slug (first the line it left, then its own). checked: how many are done. of: how many there are in all */
 export type Progress = { n: number; of: number; checked: number; slug: string; ok: boolean; hash: string; /** for this one block */ ms: number; wrong?: Wrong };
 export type Result = { ok: boolean; checked: number; wrong?: Wrong; ms: number; /** sha256 of the engine file this browser ran */ engineHash: string; /** new apps whose files were compared with their fingerprints */ apps: AppFiles };
-/** names: the apps. files: how many files in all (program, card, page, source text) */
-export type AppFiles = { names: string[]; files: number };
+/** names: the apps. files: how many files in all (program, card, page, source text). gone: apps whose card was removed together with the post in it, so only their program could be compared */
+export type AppFiles = { names: string[]; files: number; gone: string[] };
 export type CheckOptions = {
   onProgress?: (p: Progress) => void; onEngine?: (e: { engineHash: string; bytes: number }) => void;
   /** with this, the check goes on after the result and does every new block too, until signal stops it */
@@ -25,10 +25,10 @@ export type CheckOptions = {
 export function checkChain(slug: string, o: CheckOptions = {}): Promise<Result> {
   return new Promise((done, fail) => {
     const stopped = () => new DOMException('The check was stopped.', 'AbortError'); if (o.signal?.aborted) return fail(stopped());
-    let apps: AppFiles = { names: [], files: 0 }; const w = new Worker('/check-worker.js'), end = () => { w.terminate(); o.signal?.removeEventListener('abort', stop); }, stop = () => { end(); fail(stopped()); }; o.signal?.addEventListener('abort', stop);
+    let apps: AppFiles = { names: [], files: 0, gone: [] }; const w = new Worker('/check-worker.js'), end = () => { w.terminate(); o.signal?.removeEventListener('abort', stop); }, stop = () => { end(); fail(stopped()); }; o.signal?.addEventListener('abort', stop);
     w.onerror = () => { end(); fail(new Error('The check could not start in this browser.')); };
     w.onmessage = ({ data }) => {
-      const { kind, ...d } = data; if (kind === 'engine') o.onEngine?.(d); else if (kind === 'progress') o.onProgress?.(d); else if (kind === 'fuel') o.onFuel?.(d); else if (kind === 'app') { apps = { names: [...apps.names, d.name], files: apps.files + d.files }; o.onApp?.(apps); } else if (kind === 'stuck') o.onStuck?.(d.say); else if (kind === 'live') { o.onLive?.(d); if (!d.ok) end(); }
+      const { kind, ...d } = data; if (kind === 'engine') o.onEngine?.(d); else if (kind === 'progress') o.onProgress?.(d); else if (kind === 'fuel') o.onFuel?.(d); else if (kind === 'app') { apps = { names: [...apps.names, d.name], files: apps.files + d.files, gone: d.gone ? [...apps.gone, d.name] : apps.gone }; o.onApp?.(apps); } else if (kind === 'stuck') o.onStuck?.(d.say); else if (kind === 'live') { o.onLive?.(d); if (!d.ok) end(); }
       else if (kind === 'failed') { end(); fail(new Error(d.say)); } else if (kind === 'done') { if (!d.ok || !o.onLive) end(); done({ ...d, apps }); }
     };
     w.postMessage({ slug, base: CHAIN_URL, tamper: o.tamper, follow: !!o.onLive });

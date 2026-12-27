@@ -1,8 +1,19 @@
 // One folder per chain: settings.json (the exact text), page.json (about, picture, links, coin), blocks.bin (u32 length + block, only ever added to).
-import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'; import { open, rename } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 export const MAX_BLOCK = 1 << 18;
 export const safe = (path, data) => { const fd = openSync(path, 'w'); try { writeSync(fd, data); fsyncSync(fd); } finally { closeSync(fd); } };
+/** one piece of saving at a time, and in between every chain whose time has come makes its block */
+let last = Promise.resolve(); export const breath = () => (last = last.then(() => new Promise((go) => setImmediate(go))));
+/** a small file that changes often. It is written beside everything else, always with its newest words. put() answers when they are safely on the disk */
+export class Later {
+  #run = null; #next = null;
+  constructor(path) { this.path = path; }
+  put(words) { this.words = words; return (this.#next ??= (async () => { await this.#run?.catch(() => {}); this.#run = this.#next; this.#next = null; await this.#write(this.words()); })()); }
+  async #write(data) { const t = this.path + '.new', f = await open(t, 'w', 0o600); try { await f.writeFile(data); await f.sync(); } finally { await f.close(); } await rename(t, this.path); const d = await open(dirname(this.path), 'r'); try { await d.sync(); } finally { await d.close(); } }
+  /** waits for what is still being written */
+  async done() { await (this.#next ?? this.#run)?.catch(() => {}); }
+}
 export class Store {
   constructor(dir) { this.dir = dir; mkdirSync(dir, { recursive: true }); for (const n of readdirSync(dir)) if (n.startsWith('.new-')) rmSync(join(dir, n), { recursive: true }); }
   /** the folders coins, splits, builds and files are not chains: prepared coins, hard forks and new apps live there */
@@ -12,6 +23,8 @@ export class Store {
   has(slug) { return existsSync(join(this.dir, slug)); }
   /** all at once or not at all */
   create(slug, settings, page) { const t = join(this.dir, `.new-${slug}`); mkdirSync(t); safe(join(t, 'settings.json'), settings); safe(join(t, 'page.json'), JSON.stringify(page)); writeFileSync(join(t, 'blocks.bin'), ''); renameSync(t, join(this.dir, slug)); return this.open(slug); }
+  /** another page.json for a chain that is there: the old one or the new one, never half of it */
+  page(slug, page) { const d = join(this.dir, slug), t = join(d, 'page.new'); safe(t, JSON.stringify(page)); renameSync(t, join(d, 'page.json')); }
   open(slug) { const d = join(this.dir, slug); return { settings: readFileSync(join(d, 'settings.json'), 'utf8'), page: JSON.parse(readFileSync(join(d, 'page.json'), 'utf8')), file: new BlockFile(join(d, 'blocks.bin')) }; }
 }
 export class BlockFile {
