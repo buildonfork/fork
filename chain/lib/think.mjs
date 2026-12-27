@@ -23,7 +23,7 @@ Use only plain English letters A to Z, digits, spaces and simple signs like ' ! 
 
 name: 2 to 24 letters, best one to three words. Short and catchy, made from what is in the post: the object, the phrase, the joke. Somebody who saw the post should think of it right away. "Longer Arm" for a group photo that needed a longer arm, "Free Bird" for "the bird is freed". Never the name or handle of the author, never the name of any real person, never a brand, product, company, team or coin, also not hidden or misspelled. Never official, Solana, Raydium, X, Twitter, Tweet or Fork as the name, and nothing that sounds as if the author or a company started the chain.
 ticker: 2 to 10 capital letters or digits, from the name. Not the ticker of a known coin or stock.
-side_a and side_b: two short opposite sides, 1 to 14 letters each, best one or two words. The two sides of the question that is in the post, so clear that everybody knows at once which one they are. Funny when the post is funny: "Cats" and "Dogs", "Pineapple" and "No Pineapple", "Ship It" and "Fix It First". Neutral when it is serious: "Agree" and "Disagree". Both sides must be something a decent person can pull for. No side may insult a person or a group, no real person is a side, and no side is for or against a religion, a people or a country.
+side_a and side_b: two short opposite sides, 1 to 14 letters each, best one or two words. If the post itself puts two things against each other, like "SOL or ETH?" or "tabs vs spaces", the sides are exactly these two things in the words of the post: "SOL" and "ETH". Here coins, brands, products and teams are fine as sides, and you never swap them for something vague like "First" and "Second". Only real persons are never a side: then take what they stand for in the post. Otherwise: the two sides of the question that is in the post, so clear that everybody knows at once which one they are. Funny when the post is funny: "Cats" and "Dogs", "Pineapple" and "No Pineapple", "Ship It" and "Fix It First". Neutral when it is serious: "Agree" and "Disagree". Both sides must be something a decent person can pull for. No side may insult a person or a group, no real person is a side, and no side is for or against a religion, a people or a country.
 color_a and color_b: one color for each side as #rrggbb. They fit the side, like orange for cats. The two are clearly different from each other, and both can be seen well on a nearly black page (#1c1c1b): medium to bright, never black, dark grey, dark blue or dark brown.
 about: one plain sentence, at most 100 letters, that says what the tug of war decides. "Cats and dogs pull for the best pet." No hype, no promise, nothing about money, price or coins, no links, no hashtags, no @, no name of a person.`;
 const text = { type: 'string' };
@@ -41,7 +41,7 @@ const seen = (c) => { const a = light(rgb(c)), b = light(PAGE); return (Math.max
 /** how different two colors look, 0 to about 765 */
 function apart(a, b) { const [x, y] = [rgb(a), rgb(b)], r = (x[0] + y[0]) / 2, [dr, dg, db] = x.map((v, i) => v - y[i]); return Math.sqrt((2 + r / 256) * dr * dr + 4 * dg * dg + (2 + (255 - r) / 256) * db * db); }
 const clean = (v) => String(v ?? '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/\s+/g, ' ').trim();
-const bare = (s) => fold(s).replace(/[^a-z0-9]/g, ''), LINK = /https?:|www\.|[@#$<>]|\.(com|org|net|io|fun|xyz|sh|gg|app|me)\b/i, HYPE = /\b(official|guarantee\w*|profits?|invest\w*|endorsed|partner(ed|ship)?|risk.?free|100x|solana|raydium)\b/i;
+const bare = (s) => fold(s).replace(/[^a-z0-9]/g, ''), LINK = /https?:|www\.|[@#$<>]|\.(com|org|net|io|fun|xyz|sh|gg|app|me)\b/i, HYPE = /\b(official|guarantee\w*|profits?|invest\w*|endorsed|partner(ed|ship)?|risk.?free|100x|raydium)\b/i;
 /** the answer of Claude, every field checked again. { idea } or { no: a sentence that says what does not fit } */
 export function readIdea(a, post) {
   const v = String(a?.verdict ?? '').toLowerCase(), why = WHY.find((w) => w === v); if (why) return { idea: { ok: false, why } }; if (v !== 'yes') return { no: 'the verdict is not one of the list.' };
@@ -62,7 +62,7 @@ export class Thinker {
   ready() { return !!this.key; }
   async look(post) {
     if (!this.ready()) throw silent(); let no = '';
-    for (let n = 0; n < 2; n++) {
+    for (let n = 0; n < 3; n++) {
       let j; try { j = await this.#ask(material(post, no), post.pics); } catch (e) { /* Claude could not load the picture: the words alone, and then the picture is not shown either */ if (e.status !== 400 || !post.pics.length) throw e; post.pics = []; post.unseen = true; j = await this.#ask(material(post, no), []); } if (j.stop_reason === 'refusal') return { ok: false, why: 'unclear' };
       let a = null; if (j.stop_reason === 'end_turn') try { a = JSON.parse((j.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text).join('')); } catch { /* not JSON */ }
       const r = a && typeof a === 'object' ? readIdea(a, post) : { no: 'it was not complete.' }; if (r.idea) return r.idea; no = r.no; this.log('claude', 'answer does not fit:', no);

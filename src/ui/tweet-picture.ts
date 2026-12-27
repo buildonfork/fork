@@ -148,11 +148,11 @@ export function tweetSvg(c: PicChain, ink: Ink): string {
   if (words) {
     const top = 122, high = 284, t = setPost(ink, text, p!.cut, R - L, high), tall = t.size * 0.76 + (t.l.length - 1) * t.step, y0 = top + t.size * 0.76 + Math.max(0, (high - tall) / 2) * 0.55;
     say += t.l.map((l, i) => line(ink, l.s, l.rtl ? R : L - t.size * 0.04, y0 + i * t.step, t.size, CREAM, { rtl: l.rtl, end: l.rtl })).join('') + who(L, y0 + (t.l.length - 1) * t.step + Math.max(50, t.size * 0.3 + 38));
-    const s = fit(c.name, 58, 560, -30), n = word(c.name, L - 2, 560, s, CREAM, { ls: -30 }); say += n.svg + (ticker ? word(ticker, L + n.w + 16, 560, 30, SOFT, { ls: -6 }).svg : '') + block(560) + word(FROM, L, 602, 25, SOFT, { ls: -4 }).svg;
+    const s = fit(c.name, 58, 560, -30), n = word(c.name, L - 2, 560, s, CREAM, { ls: -30 }); say += n.svg + (ticker ? word(ticker, L + n.w + 16, 560, 30, SOFT, { ls: -6 }).svg : '') + block(560) + word(FROM, R, 602, 25, SOFT, { ls: -4, end: true }).svg;
   } else {
     const s = fit(c.name, 150, R - L, -38), y = 262, z = Math.min(1, (R - L) / (word(`${c.sides[0]}  or  ${c.sides[1]}`, 0, 0, 58, '', { ls: -20 }).w)) * 58; say += word(c.name, L - s * 0.06, y, s, CREAM, { ls: -38 }).svg;
     const pic = !!p && !text; if (pic) say += who(L, 330, 'A picture by '); else { const one = word(c.sides[0], L - 2, 346, z, a, { ls: -20 }), or = word('or', L + one.w + z * 0.26, 346, z, SOFT, { ls: -20 }); say += one.svg + or.svg + word(c.sides[1], L + one.w + or.w + z * 0.56, 346, z, b, { ls: -20 }).svg; if (p) say += who(L, 404, 'Read the post  ·  '); }
-    if (p) say += (ticker ? word(ticker, L, 560, 40, CREAM, { ls: -10 }).svg : '') + block(560) + word(FROM, L, 602, 25, SOFT, { ls: -4 }).svg; else say += block(590);
+    if (p) say += (ticker ? word(ticker, L, 560, 40, CREAM, { ls: -10 }).svg : '') + block(560) + word(FROM, R, 602, 25, SOFT, { ls: -4, end: true }).svg; else say += block(590);
   }
   return sheet(land(c.hash || c.card, a, b) + say);
 }
