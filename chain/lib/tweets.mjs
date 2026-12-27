@@ -5,6 +5,8 @@ const HOUR = 3600000, DAY = 864e5, PAGE = 30, MOST_CARD = 16384, ASKS = 500, /**
 /** the number of the post in a link to X, '' = this is not one */
 export const postIdOf = (v) => (typeof v === 'string' && v.length <= 300 && v.trim().match(/^(?:https?:\/\/)?(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com\/(?:i\/(?:web\/)?status|[A-Za-z0-9_]{1,20}\/status(?:es)?)\/(\d{1,20})(?:[/?#].*)?$/i)?.[1]) || '';
 export const NOT_BY = 'Made from a public post. The author has nothing to do with it.';
+/** a post that was only unclear can be asked about again: by then we may see its picture. Every other no stays */
+const LATER = 10 * 60e3;
 const NO = new Say('This post can’t become a chain.', 451), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- the look of a chain
@@ -50,7 +52,7 @@ export class Tweets {
 
   /** the chain of a post: the one that is there, or a new one */
   async make(id, { via, who, writer = '' }) {
-    const there = () => { const r = this.rows.get(id); if (!r) return null; if (!r.slug || r.wiped || this.hidden.has(r.slug)) throw NO; const c = this.chain(r.slug); if (!c) throw new Say('The chain of this post is not served right now. Try again in a minute.', 503); return { slug: r.slug, name: c.s.name, height: c.height, fresh: false }; };
+    const there = () => { const r = this.rows.get(id); if (!r || (r.no === 'unclear' && Date.now() - r.at > LATER)) return null; if (!r.slug || r.wiped || this.hidden.has(r.slug)) throw NO; const c = this.chain(r.slug); if (!c) throw new Say('The chain of this post is not served right now. Try again in a minute.', 503); return { slug: r.slug, name: c.s.name, height: c.height, fresh: false }; };
     const old = there(); if (old) return old; if (this.making.has(id)) { const a = await this.making.get(id); return { ...a, fresh: false }; }
     if (!this.think.ready()) throw new Say('New posts can’t be forked right now. Try again later.', 503);
     if (this.count + this.making.size >= this.most.all) throw new Say('All places for forked posts are taken.', 429); if (this.today() >= this.most.day || this.spend.left() <= 0) throw new Say('That is all for today. Try again tomorrow.', 429);

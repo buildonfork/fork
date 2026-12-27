@@ -76,7 +76,7 @@ Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes fo
 ## Still in development
 
 - Hard forks: splitting a coin launched on Fork into two.
-- Fork This: a post on X becomes its own chain. The code is here, and it is not open yet.
+- Fork This: the bot that answers on X. Pasting a link to a post at [buildonfork.com/this](https://buildonfork.com/this) already works.
 - The Island and The Arena.
 - Blocks made by holders, and new apps, on other chains than `fork`.
 - Writing a fingerprint of all chains to Solana every hour.
