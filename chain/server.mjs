@@ -23,7 +23,7 @@ import { Spend } from './lib/spend.mjs';
 import { X } from './lib/x.mjs';
 import { Thinker } from './lib/think.mjs';
 import { Bot } from './lib/bot.mjs';
-import { Witness } from './lib/witness.mjs';
+import { Witness } from './lib/witness.mjs'; import { Layer } from './lib/layer.mjs'; import { Rpc } from './lib/rpc.mjs'; import { Anchor } from './lib/anchor.mjs';
 import { NODES as ASK, PLACES, Solana, addTx, fuelWords, gasTx, readFuel, rightBurn } from './lib/burn.mjs';
 
 const E = process.env, HERE = fileURLToPath(new URL('.', import.meta.url)), DATA = E.DATA_DIR || join(HERE, 'data'), PORT = Number(E.PORT ?? 4700), HOST = E.HOST || '127.0.0.1', PROXY = E.TRUST_PROXY === '1';
@@ -77,6 +77,14 @@ function openTweets() {
     setInterval(() => { if (ready && !stopping) void t.rounds().catch((e) => log('posts not looked at', e.message)); }, n(E.THIS_ROUNDS, 600000)).unref(); setInterval(() => { t.person.sweep(); t.askers.sweep(); if (ready && !stopping) void joinLate(); }, 60000).unref(); return t;
   } catch (e) { log('POSTS CANNOT BECOME CHAINS:', e.message); return null; }
 }
+/** Layer 2: a test coin moves onto its own chain and back. Closed unless LAYER=1. LAYER_PAUSE=1: no new coins onto the chain, taking them back goes on. See docs/LAYER2.md */
+const layer = openLayer(); if (layer) setInterval(() => void layer.round(), 500).unref();
+/** every chain answers tools made for Solana, its explorer too. Read only */
+const rpc = new Rpc({ chain: (slug) => (HIDE.has(slug) ? undefined : chains.get(slug)), engine: () => engine, log });
+/** writes one fingerprint over all chains into Solana. Each time costs a fee, so only with ANCHOR=1. See docs/ANCHOR.md */
+const anchor = openAnchor(); if (anchor && E.ANCHOR === '1') setInterval(() => { if (ready && !stopping && anchor.due) anchor.write().catch((e) => { anchor.later = Date.now() + 60000; log('not written into Solana', e.message); }); }, 5000).unref();
+function openAnchor() { try { return new Anchor({ dir: join(DATA, '.fork', 'anchor'), solana, chains: () => [...chains.values()].map((c) => ({ slug: c.slug, id: tag(c.chainId), height: c.height, hash: c.hash })), every: Number(E.ANCHOR_EVERY || 3600000), log }); } catch (e) { log('NOTHING IS WRITTEN INTO SOLANA:', e.message); return null; } }
+function openLayer() { if (E.LAYER !== '1') return null; try { return new Layer({ dir: join(DATA, '.fork', 'layer'), files, engine: () => engine, fork, chain: (slug) => chains.get(slug), create: (o) => create(o, true), up: () => ready && !stopping, url: `http://127.0.0.1:${PORT}`, paused: E.LAYER_PAUSE === '1', most: Number(E.LAYER_DAY) || undefined, room: Number(E.LAYER_ROOM) || undefined, log }); } catch (e) { log('LAYER 2 IS CLOSED:', e.message); return null; } }
 /** after the engine fell over on a block with several new apps: only one of them in a block, until we know which one it was. slug -> when that ends */
 const doubt = new Map();
 /** every chain that is served, and what went wrong with the others */
@@ -121,8 +129,9 @@ class Chain {
   note(block, tried = null) {
     const b = readBlock(block), day = Math.floor(b.time / 864e5); this.hash = b.hash; this.lastTime = b.time; if (day !== this.day) { this.day = day; this.today = new Set(); }
     if (b.txs.length) { this.busy.push(b.n); let fresh = false; for (const t of b.txs) { const w = signerOf(t), r = readTx(t); if (r?.app === 'keys') { /* a new key is no action, and nobody counts as a visitor for it */ if (!known.has(w)) known.set(w, tag(sha(r.pub))); this.q = engine.quantum(this.id); continue; } this.actions++; if (r?.app === 'apps') fresh = true; if (this.turns) this.learn(t, w, b); if (w === OWN) continue; this.people.add(w); this.today.add(w); } if (fresh) this.freshApps(); }
-    if (this.turns) { if (b.maker) { this.byHolders++; const l = this.made.get(b.maker); if (l) l.push(b.n); else this.made.set(b.maker, [b.n]); } this.turns.done(b); } this.lastMaker = b.maker; witness?.see(this, b, block, tried); return b;
+    if (this.turns) { if (b.maker) { this.byHolders++; const l = this.made.get(b.maker); if (l) l.push(b.n); else this.made.set(b.maker, [b.n]); } this.turns.done(b); } this.lastMaker = b.maker; witness?.see(this, b, block, tried); if (b.txs.length && layer?.has(this.slug)) layer.see(this, b); return b;
   }
+  blockTxs(n) { return readBlock(this.file.raw(n - this.first).subarray(4)).txs; }
   /** names, votes and fuel */
   learn(raw, who, b) { const t = readTx(raw); if (t?.app === 'names' && !this.names.has(who)) this.names.set(who, t.data.subarray(1).toString('latin1')); if (t?.app === 'vote') this.votes.note(raw, b.n, b.time); if (t?.app === 'fuel') this.fuel(readFuel(t.data), b.n); }
   fuel(f, n) { if (f?.mint) this.gas = f; else if (f) { this.burns.set(f.sig, { n, key: f.key, amount: f.amount }); this.burned.set(f.key, (this.burned.get(f.key) ?? 0n) + f.amount); this.total += f.amount; } }
@@ -231,7 +240,7 @@ function plain(e = '') { const t = String(e).trim(); if (/^The app refused this 
 
 /** starts everything again from the files. Forks leave their parent while the parent passes the right block */
 async function load() {
-  engine = new Engine(wasm, files); chains = new Map(); known.clear(); broken = {}; bytes = 0; const again = []; const kids = new Map(), roots = [], t0 = Date.now();
+  engine = new Engine(wasm, files); chains = new Map(); known.clear(); layer?.reset(); broken = {}; bytes = 0; const again = []; const kids = new Map(), roots = [], t0 = Date.now();
   if (!store.list().length) { const s = { slug: 'fork', name: 'Fork', ticker: 'FORK', message: 'One line splits, and now there is something of your own.', by: NOBODY, blockTime: 1, free: 40 }; store.create('fork', settingsOf(s, Date.now(), null), { about: 'The first chain. Every other chain leaves this line.', pic: '', links: {} }).file.close(); }
   for (const slug of store.list()) { if (parked.has(slug)) { broken[slug] = 'the engine falls over on it'; continue; } try { const f = store.open(slug), p = JSON.parse(f.settings).parent; if (p) { if (!kids.has(p.slug)) kids.set(p.slug, []); kids.get(p.slug).push([slug, f, p]); } else roots.push([slug, f]); } catch (e) { broken[slug] = `its settings cannot be read: ${e.message}`; } }
   const work = roots.map(([slug, f]) => () => ({ slug, f, id: engine.open(f.settings) })), lost = (slug, why) => { broken[slug] = why; log('not served:', slug, why); for (const [k] of kids.get(slug) ?? []) if (!chains.has(k) && !broken[k]) lost(k, `it leaves ${slug}, and ${slug} is not right`); };
@@ -314,7 +323,7 @@ async function act(c, body) {
   if (halted(c)) throw new Say(HALT, 503);
   const read = (x, most) => { if (typeof x !== 'string' || x.length > most || !/^[A-Za-z0-9+/]+={0,2}$/.test(x)) throw new Say('That is not an action.'); return Buffer.from(x, 'base64'); };
   if (body && body.tx === undefined && body.link !== undefined) { const l = newKey(c, readTx(read(body.link, 5400))); if (!l) return c.height; return new Promise((done, fail) => { c.queue.push({ tx: Buffer.from(body.link, 'base64'), from: l, done, fail }); c.wake(); c.hurry(); }); }
-  const tx = read(body?.tx, 4000), t = readTx(tx, c.programs); if (!t || t.app === 'fuel' || t.app === 'apps' || t.app === 'keys' || (t.app === 'vote' && !c.turns)) throw new Say('That is not an action this chain knows.'); if (!t.stamp.subarray(0, 24).equals(c.chainId.subarray(0, 24))) throw new Say('This action was signed for another chain.');
+  const tx = read(body?.tx, 5400), t = readTx(tx, c.programs); if (!t || t.app === 'fuel' || t.app === 'apps' || t.app === 'keys' || (t.app === 'vote' && !c.turns)) throw new Say('That is not an action this chain knows.'); if (!t.stamp.subarray(0, 24).equals(c.chainId.subarray(0, 24))) throw new Say('This action was signed for another chain.');
   let link = null; if (c.q) {
     if (!t.seal || !t.sig.equals(NONE)) throw new Say(OLD_PAGE, 409); let pub = engine.key(c.id, t.signer);
     if (!pub) { const k = body.link === undefined ? null : readTx(read(body.link, 5400)); if (!k || !k.signer.equals(t.signer)) throw new Say('This browser has no quantum-safe key on this chain yet. Reload the page and try again.', 409); if (newKey(c, k)) link = Buffer.from(body.link, 'base64'); pub = k.pub; }
@@ -322,7 +331,7 @@ async function act(c, body) {
   } else { if (t.seal) throw new Say(`${c.s.name} gets its quantum-safe signatures in a few minutes. Try again then.`, 409); if (!signed(t)) throw new Say('The signature is not right.'); }
   if (t.app === 'names') { const w = t.data.subarray(1).toString('latin1'); if (rude(w) || posing(w) || w === 'you') throw new Say('This name has a word we do not allow. Pick another one.'); }
   if (t.app === 'vote') { const key = b58(t.signer); checkVote(t, holders.pass(key)); if (!(await holders.recheck(key))) throw new Say('This wallet does not hold enough $FORK any more.', 403); if (chains.get(c.slug) !== c) throw new Say('The server is starting again. Try once more in a moment.', 503); }
-  if (t.app === 'new') await door(c, t);
+  if (t.app === 'new') await door(c, t); if (t.app === 'solana') { if (!layer) throw new Say('That is not an action this chain knows.'); layer.door(c, t); }
   if (c.queue.length >= MAX_WAIT) throw new Say('This chain is very busy. Try again in a moment.', 503); const waiting = c.turns ? [...c.now, ...c.queue] : c.queue; if (waiting.some((q) => q.tx.equals(tx))) throw new Say('This action is already on its way.', 409);
   const from = b58(t.signer); if (waiting.reduce((n, q) => n + (q.from === from), 0) >= 10) throw new Say('Wait until your last actions are in a block.', 429);
   if (link) c.queue.push({ tx: link, from, done() {}, fail() {} }); return new Promise((done, fail) => { c.queue.push({ tx, from, done, fail }); c.wake(); c.hurry(); });
@@ -336,7 +345,7 @@ function newKey(c, k) {
 }
 
 // ---- http
-const LIMITS = { read: new Limit(3000, 60000), act: new Limit(300, 60000), /** a new key takes 4 KB on a chain forever */ key: new Limit(200, 3600000), make: new Limit(3, 3600000), tries: new Limit(30, 60000), /** blocks handed in: one a second from 3 browsers, and some more */ hand: new Limit(400, 60000), sign: new Limit(30, 60000), /** a page asks every 2 seconds if Solana is done */ burn: new Limit(90, 60000), look: new Limit(40, 60000), coin: new Limit(10, 3600000), /** a page asks every second or two if Solana shows the coin */ start: new Limit(90, 60000), split: new Limit(3, 864e5), idea: new Limit(3, 864e5), report: new Limit(5, 864e5) }; setInterval(() => void coins.sweep(), 600000).unref(); if (holders) setInterval(() => { for (const c of chains.values()) c.turns?.lookAll(); }, Math.min(15000, Number(E.RECHECK_MS || 15000))).unref(); setInterval(() => Object.values(LIMITS).forEach((l) => l.sweep()), 60000).unref();
+const LIMITS = { read: new Limit(3000, 60000), act: new Limit(300, 60000), /** a new key takes 4 KB on a chain forever */ key: new Limit(200, 3600000), make: new Limit(3, 3600000), tries: new Limit(30, 60000), /** blocks handed in: one a second from 3 browsers, and some more */ hand: new Limit(400, 60000), sign: new Limit(30, 60000), /** a page asks every 2 seconds if Solana is done */ burn: new Limit(90, 60000), look: new Limit(40, 60000), coin: new Limit(10, 3600000), /** a page asks every second or two if Solana shows the coin */ start: new Limit(90, 60000), split: new Limit(3, 864e5), idea: new Limit(3, 864e5), report: new Limit(5, 864e5), /** three signers, and room for others */ signer: new Limit(1200, 60000), /** a page of the explorer asks about 20 things at once */ rpc: new Limit(600, 60000), /** test coins */ give: new Limit(30, 864e5) }; setInterval(() => void coins.sweep(), 600000).unref(); if (holders) setInterval(() => { for (const c of chains.values()) c.turns?.lookAll(); }, Math.min(15000, Number(E.RECHECK_MS || 15000))).unref(); setInterval(() => Object.values(LIMITS).forEach((l) => l.sweep()), 60000).unref();
 function visitor(req) { let ip = req.socket.remoteAddress ?? '?'; if (PROXY) { /* the proxy in front writes this header itself */ const l = String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',').pop().trim(); if (l) ip = l.slice(0, 60); } ip = ip.replace(/^::ffff:(?=\d+\.)/, ''); if (!ip.includes(':')) return ip; const [a, b] = ip.split('::'), h = a.split(':'), z = b ? b.split(':') : []; if (ip.includes('::')) while (h.length + z.length < 8) h.push('0'); return [...h, ...z].slice(0, 4).join(':'); }
 const read = (req, max, raw = false) => new Promise((done, fail) => { if (Number(req.headers['content-length']) > max) { req.resume(); return fail(new Say('That is too much at once.', 413)); } const p = []; let n = 0; req.on('data', (d) => { n += d.length; if (n > max) { fail(new Say('That is too much at once.', 413)); req.removeAllListeners('data'); req.resume(); } else p.push(d); }); req.on('end', () => { if (raw) return done(Buffer.concat(p)); try { done(JSON.parse(Buffer.concat(p).toString('utf8'))); } catch { fail(new Say('That is not JSON.')); } }); req.on('error', fail); req.on('close', () => fail(new Say('The connection was closed.'))); });
 const HEAD = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'etag, x-next, x-block, x-time', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
@@ -348,7 +357,7 @@ const heavy = (who, b) => { LIMITS.read.add(who, b.length >> 17); return b; };
 
 async function answer(req, res) {
   const u = new URL(req.url, 'http://x'), path = u.pathname, who = visitor(req), m = req.method;
-  if (m === 'OPTIONS') { res.writeHead(204, { ...HEAD, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' }); return void res.end(); }
+  if (m === 'OPTIONS') { res.writeHead(204, { ...HEAD, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, solana-client', 'access-control-max-age': '86400' }); return void res.end(); }
   if (path === '/health') return send(req, res, 200, { ok: true, ready, version: VERSION, engine: codeHash, started, chains: chains.size, blocks: sum((c) => c.file.at.length), actions: sum((c) => c.actions), broken: Object.fromEntries(Object.entries(broken).filter(([k]) => !HIDE.has(k))), engines: witness?.sum() ?? { on: false } });
   if (m !== 'GET' && m !== 'POST') throw new Say('Only GET and POST work here.', 405);
   if (m === 'GET' && !LIMITS.read.hit(who)) throw new Say('That is a lot of questions. Wait a minute.', 429);
@@ -371,9 +380,18 @@ async function answer(req, res) {
   if (tweets && (E.THIS === '1' || path.startsWith('/x/'))) { const a = await posts(path, m, req, who, u.searchParams, res); if (a === true) return; if (a) return send(req, res, ...a); }
   if (builds) { const a = await build(path, m, req, who); if (a) return send(req, res, ...a); }
   if (splits) { const a = await split(path, m, req, who); if (a) return send(req, res, ...a); }
+  if (path.startsWith('/l2') && (path === '/l2' || path[3] === '/')) {
+    if (!layer) { if (path !== '/l2') throw new Say('This is closed.', 404); return send(req, res, 200, { on: false }); }
+    if (m === 'GET') { const q = u.searchParams.get('who'); if (path === '/l2/wait') return send(req, res, 200, layer.waiting(String(q ?? ''))); if (path === '/l2') return send(req, res, 200, layer.about(q ? Layer.who(q) : '')); }
+    if (path === '/l2/sign' && m === 'POST') { if (!LIMITS.signer.hit(who)) throw new Say('That is a lot of signatures. Wait a minute.', 429); return send(req, res, 200, layer.sign(await read(req, 2048))); }
+    if (path === '/l2/coins' && m === 'POST') { if (LIMITS.give.full(who)) throw new Say('There were many test coins for this place today. Try again tomorrow.', 429); const a = Layer.who((await read(req, 1024))?.who), n = await layer.coins(a); LIMITS.give.add(who); return send(req, res, 200, n); }
+    throw new Say('There is nothing here.', 404);
+  }
+  const r = path.match(/^\/rpc\/([a-z0-9-]{2,20})$/); if (r) { if (m !== 'POST') throw new Say('This address is for tools made for Solana. They ask with POST.', 405); if (!LIMITS.rpc.hit(who)) throw new Say('That is a lot of questions. Wait a minute.', 429); if (!find(r[1])) throw new Say(`There is no chain called ${r[1]}.`, 404); return send(req, res, 200, await rpc.answer(r[1], await read(req, 65536))); }
+  if (path === '/anchor') { if (m !== 'GET') throw new Say('Only GET works here.', 405); const s = u.searchParams.get('chain'), a = anchor?.done.at(-1); if (s === null) return send(req, res, 200, { on: !!anchor && E.ANCHOR === '1', by: anchor?.address ?? '', every: anchor?.every ?? 0, last: a ? { sig: a.sig, slot: a.slot, time: a.time, count: a.list.length } : null }); const c = find(s); if (!c) throw new Say('There is no such chain.', 404); /* null: it does not stand in Solana yet */ return send(req, res, 200, anchor?.proof(tag(c.chainId)) ?? null); }
   if (path === '/market' && market) { if (m !== 'GET') throw new Say('Only GET works here.', 405); return send(req, res, 200, market.list()); }
   if (path === '/chains') {
-    if (m === 'GET') { if (Date.now() - listed.at > 500) { const l = [...chains.values()].filter((c) => !HIDE.has(c.slug) && !tweets?.has(c.slug)).map((c) => c.info()); listed = { at: Date.now(), full: l, slim: l.map(({ pic, ...i }) => i) }; } return send(req, res, 200, u.searchParams.has('slim') ? listed.slim : listed.full); }
+    if (m === 'GET') { if (Date.now() - listed.at > 500) { const l = [...chains.values()].filter((c) => !HIDE.has(c.slug) && !tweets?.has(c.slug) && !layer?.has(c.slug)).map((c) => c.info()); listed = { at: Date.now(), full: l, slim: l.map(({ pic, ...i }) => i) }; } return send(req, res, 200, u.searchParams.has('slim') ? listed.slim : listed.full); }
     if (!LIMITS.tries.hit(who)) throw new Say('That is a lot of tries. Wait a minute.', 429); if (LIMITS.make.full(who)) throw new Say('You can start 3 chains an hour. Try again later.', 429);
     return send(req, res, 201, await makeChain(newChain(await read(req, 16384)), who));
   }
@@ -457,5 +475,5 @@ function seat(req, res, c, q, who) {
 const server = createServer({ requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 65000, maxHeaderSize: 16384 }, (req, res) => { res.on('error', () => {}); answer(req, res).catch((e) => { if (!(e instanceof Say)) log('error', req.method, req.url?.slice(0, 200), e); if (res.headersSent) return res.destroy(); send(req, res, e instanceof Say ? e.code : 500, { error: e instanceof Say ? e.message : 'Something went wrong on the server.' }); }); });
 server.maxConnections = 5000; server.on('clientError', (_, s) => { if (s.writable) s.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n'); });
 server.listen(PORT, HOST, () => { log(`listening on http://${HOST}:${server.address().port}`); splits?.run(); load().then(() => { for (const c of chains.values()) if (!c.file.at.length) c.wake(); }).catch((e) => { log('cannot start', e); process.exit(1); }); });
-function bye() { if (stopping) return; stopping = true; market?.stop(); bot?.stop(); if (tweets) tweets.stopped = true; for (const c of chains.values()) c.quit('The server is starting again. Try once more in a moment.'); for (const c of chains.values()) try { c.file.sync(); } catch (e) { log('could not save', c.slug, e.message); } server.close(async () => { await Promise.all([bot?.file.done(), tweets?.spend.file.done(), witness?.stop()]); log('stopped'); process.exit(0); }); server.closeIdleConnections(); setTimeout(() => process.exit(0), 3000).unref(); }
+function bye() { if (stopping) return; stopping = true; market?.stop(); bot?.stop(); layer?.stop(); if (tweets) tweets.stopped = true; for (const c of chains.values()) c.quit('The server is starting again. Try once more in a moment.'); for (const c of chains.values()) try { c.file.sync(); } catch (e) { log('could not save', c.slug, e.message); } server.close(async () => { await Promise.all([bot?.file.done(), tweets?.spend.file.done(), witness?.stop()]); log('stopped'); process.exit(0); }); server.closeIdleConnections(); setTimeout(() => process.exit(0), 3000).unref(); }
 process.on('SIGTERM', bye); process.on('SIGINT', bye);

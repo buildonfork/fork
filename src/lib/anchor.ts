@@ -1,0 +1,15 @@
+import { findOnSolana, parse, signedRight, type Checked } from './burn'; import { sha256Bytes } from './sha256'; import { b58, fromHex, toHex } from './wire';
+/** Fork writes one fingerprint over the newest block of every chain into Solana, see docs/ANCHOR.md. Here this browser checks it itself: the hash it worked out has to lead to exactly the words that stand in Solana. */
+export type Anchor = { /** the Solana transaction */ sig: string; slot: number; time: number; /** how many chains stand in it */ count: number; root: string; height: number; hash: string; /** what has to be hashed with it on the way up: [on the left?, hash] */ path: [number, string][]; /** the address that wrote it */ by: string };
+const enc = new TextEncoder(), LEAF = enc.encode('fork anchor leaf'), NODE = enc.encode('fork anchor node'), MEMO = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+const u64 = (n: number) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(n), true); return b; };
+/** from the block of one chain up to the fingerprint */
+export function rootOf(id: string, height: number, hash: string, path: Anchor['path']): string { return toHex(path.reduce((h, [left, x]) => (left ? sha256Bytes(NODE, fromHex(x), h) : sha256Bytes(NODE, h, fromHex(x))), sha256Bytes(LEAF, fromHex(id), u64(height), fromHex(hash)))); }
+/** id: the id of the chain this browser worked out. mine: the hash of block a.height as this browser worked it out, '' = that block was not in this check */
+export async function checkAnchor(id: string, a: Anchor, mine: string, find: typeof findOnSolana = findOnSolana): Promise<Checked> {
+  if (!mine) return { ok: null, why: 'The block that stands in Solana was not part of this check.' }; let raw: Uint8Array;
+  try { if (rootOf(id, a.height, mine, a.path) !== a.root) return { ok: false, why: `Block ${a.height.toLocaleString('en-US')} is not the one that stands in Solana.` }; } catch { return { ok: null, why: 'The server gave a proof that can’t be read.' }; }
+  try { const f = await find(a.sig); if (f === 'old') return { ok: null, why: 'The Solana addresses this page asks don’t have it. They only keep the newest transactions.' }; if (!f) return { ok: false, why: 'Solana does not know this transaction.' }; if (f.failed) return { ok: false, why: 'This transaction failed on Solana.' }; raw = f.raw; } catch { return { ok: null, why: 'Solana can’t be reached from this browser right now.' }; }
+  try { const p = parse(raw), words = `fork anchor v1 ${a.count} ${a.root}`; if (b58(p.sigs[0]) !== a.sig || b58(p.keys[0]) !== a.by || p.list.length !== 1 || b58(p.keys[p.list[0].program]) !== MEMO || new TextDecoder().decode(p.list[0].data) !== words) return { ok: false, why: 'The transaction on Solana says something else.' }; } catch { return { ok: false, why: 'The transaction on Solana says something else.' }; }
+  const s = await signedRight(raw); return s ? { ok: true } : s === null ? { ok: null, why: 'This browser can’t check the signature of a Solana transaction.' } : { ok: false, why: 'The signature of the transaction on Solana is wrong.' };
+}

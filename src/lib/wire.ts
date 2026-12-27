@@ -16,7 +16,7 @@ export function unb58(t: string): Uint8Array | null { const d: number[] = []; fo
 
 // ---- actions
 /** the apps a chain really has. The names are fixed: the addresses are made from them */
-export const KINDS = ['crown', 'wall', 'names', 'vote', 'fuel', 'apps', 'keys'] as const; export type Kind = (typeof KINDS)[number];
+export const KINDS = ['crown', 'wall', 'names', 'vote', 'fuel', 'apps', 'keys', 'solana'] as const; export type Kind = (typeof KINDS)[number];
 /** new: an action in an app that came in through a block. Its addresses are made from the app id */
 export type AnyKind = Kind | 'new';
 export type Data = Record<string, string | number>;
@@ -33,6 +33,8 @@ const u64 = (v: string | number) => { const b = new Uint8Array(8); new DataView(
 /** what an app is told */
 export function instruction(k: AnyKind, d: Data): Uint8Array {
   if (k === 'keys') return Uint8Array.of(d.switch ? 11 : 10);
+  // a whole transaction of Solana stands behind the action, here is only its fingerprint. {tx: hex}, open: Fork opens Solana's programs on this chain
+  if (k === 'solana') return join(Uint8Array.of(d.open ? 21 : 20), sha256Bytes(fromHex(String(d.tx))));
   if (k === 'new') { const h = String(d.hex), q = fromHex(h); if (!isHex(h, q.length) || q.length < 1 || q.length > 127) throw new Error('An action has 1 to 127 bytes.'); return q; }
   if (k === 'apps') {
     if (!d.add) return join(Uint8Array.of(9), whole(d.id), Uint8Array.of(Number(d.pause)));
@@ -72,9 +74,9 @@ const KEY = 1312, SEAL = 2420;
 /** a signed transaction, read back. null if it is not one of ours. An address we do not know is a new app: {program (its address), hex} */
 export function readAct(t: Uint8Array): Act | null {
   if (t[0] !== 1 || t[65] !== 1 || t[68] !== 3 || t.length < 203) return null; const kind: AnyKind = kindOf(t.subarray(133, 165)) ?? 'new';
-  let i = 197; if (t[i++] !== 1) return null; i++; i += t[i] + 1; const n = t[i++], q = t.subarray(i, i + n), end = i + n, rest = t.length - end; if (q.length !== n || (rest && rest !== SEAL && rest !== KEY + SEAL)) return null;
-  const data: Data | null = kind === 'new' ? (n > 0 && n < 128 ? { program: toHex(t.subarray(133, 165)), hex: toHex(q) } : null) : kind === 'keys' ? (n === 1 && rest === KEY + SEAL && (q[0] === 10 || q[0] === 11) ? { key: toHex(sha256Bytes(t.subarray(end, end + KEY))), switch: q[0] === 11 ? 1 : 0 } : null) : kind === 'apps' ? readApps(q) : kind === 'vote' ? readVote(q) : kind === 'fuel' ? readFuel(q) : kind === 'crown' ? { take: 1 } : kind === 'wall' ? { x: q[1], y: q[2], c: q[3] } : { name: dec.decode(q.subarray(1)) }; if (!data) return null;
-  return { sig: rest ? sha256Bytes(t.subarray(65, end)) : t.slice(1, 65), from: t.slice(69, 101), kind, data, safe: rest > 0, ...(rest > SEAL && { pub: t.slice(end, end + KEY) }) };
+  let i = 197; if (t[i++] !== 1) return null; i++; i += t[i] + 1; const n = t[i++], q = t.subarray(i, i + n), end = i + n, rest = t.length - end, big = kind === 'solana'; if (q.length !== n || (big ? n !== 33 || rest <= SEAL || rest > SEAL + 1232 || !same(sha256Bytes(t.subarray(end, t.length - SEAL)), q.subarray(1)) : rest && rest !== SEAL && rest !== KEY + SEAL)) return null;
+  const data: Data | null = big ? (q[0] === 20 || q[0] === 21 ? { tx: toHex(t.subarray(end, t.length - SEAL)), open: q[0] === 21 ? 1 : 0 } : null) : kind === 'new' ? (n > 0 && n < 128 ? { program: toHex(t.subarray(133, 165)), hex: toHex(q) } : null) : kind === 'keys' ? (n === 1 && rest === KEY + SEAL && (q[0] === 10 || q[0] === 11) ? { key: toHex(sha256Bytes(t.subarray(end, end + KEY))), switch: q[0] === 11 ? 1 : 0 } : null) : kind === 'apps' ? readApps(q) : kind === 'vote' ? readVote(q) : kind === 'fuel' ? readFuel(q) : kind === 'crown' ? { take: 1 } : kind === 'wall' ? { x: q[1], y: q[2], c: q[3] } : { name: dec.decode(q.subarray(1)) }; if (!data) return null;
+  return { sig: rest ? sha256Bytes(t.subarray(65, end)) : t.slice(1, 65), from: t.slice(69, 101), kind, data, safe: rest > 0, ...(!big && rest > SEAL && { pub: t.slice(end, end + KEY) }) };
 }
 
 // ---- the card of a new app

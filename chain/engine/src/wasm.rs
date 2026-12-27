@@ -223,6 +223,39 @@ pub extern "C" fn apps(id: u32) -> u32 {
         0
     })
 }
+/// Solana's programs on this chain, see `World::about`. 1 = it has none
+#[no_mangle]
+pub extern "C" fn world(id: u32) -> u32 {
+    all(|a| {
+        let Some(d) = a.chains.get(&id).and_then(|c| c.world()).map(|w| w.about()) else { return 1 };
+        a.out = d;
+        0
+    })
+}
+/// an account of Solana's programs (its address is 32 bytes), see `World::account`. 1 = there is none
+/// # Safety
+/// `p` and `len` must be memory from `take`
+#[no_mangle]
+pub unsafe extern "C" fn account(id: u32, p: *const u8, len: usize) -> u32 {
+    let key = <[u8; 32]>::try_from(input(p, len));
+    all(|a| {
+        let Some(d) = a.chains.get(&id).and_then(|c| c.world()).zip(key.ok()).and_then(|(w, k)| w.account(&k)) else { return 1 };
+        a.out = d;
+        0
+    })
+}
+/// the addresses of all accounts of one program. 1 = this chain has none of Solana's programs
+/// # Safety
+/// `p` and `len` must be memory from `take`
+#[no_mangle]
+pub unsafe extern "C" fn owned(id: u32, p: *const u8, len: usize) -> u32 {
+    let key = <[u8; 32]>::try_from(input(p, len));
+    all(|a| {
+        let Some(d) = a.chains.get(&id).and_then(|c| c.world()).zip(key.ok()).map(|(w, k)| w.owned(&k)) else { return 1 };
+        a.out = d;
+        0
+    })
+}
 /// keeps the program of an app in memory. 0 = its fingerprint is in out, 1 = too big
 /// # Safety
 /// `p` and `len` must be memory from `take`

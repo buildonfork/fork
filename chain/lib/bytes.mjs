@@ -3,19 +3,23 @@ export const sha = (...p) => { const h = createHash('sha256'); for (const q of p
 const A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 export function b58(bytes) { let n = BigInt('0x' + (Buffer.from(bytes).toString('hex') || '0')), s = ''; while (n) { s = A[Number(n % 58n)] + s; n /= 58n; } for (const b of bytes) { if (b) break; s = '1' + s; } return s; }
 export function unb58(s) { let n = 0n; for (const c of s) { const i = A.indexOf(c); if (i < 0) return null; n = n * 58n + BigInt(i); } let h = n ? n.toString(16) : ''; if (h.length % 2) h = '0' + h; let z = 0; while (s[z] === '1') z++; return Buffer.concat([Buffer.alloc(z), Buffer.from(h, 'hex')]); }
-export const APPS = ['crown', 'wall', 'names', 'vote', 'fuel', 'apps', 'keys'];
+export const APPS = ['crown', 'wall', 'names', 'vote', 'fuel', 'apps', 'keys', 'solana'];
 /** the new signatures: bytes of a public key and of a signature. docs/QUANTUM.md */
 export const KEY = 1312, SEAL = 2420;
 const PROGRAM = new Map(APPS.map((a) => [sha('fork app ' + a).toString('hex'), a])), STATE = Object.fromEntries(APPS.map((a) => [a, sha('fork state ' + a).toString('hex')]));
 const DER = Buffer.from('302a300506032b6570032100', 'hex');
+/** a whole transaction of Solana behind an action is at most this long */
+export const MOST_TX = 1232;
 /** one signature, one signer, one instruction: every action has exactly this shape. Behind it nothing, or a new signature (seal), or a new public key (pub) and its signature. null = something else.
  *  added: the new apps of this chain, program (hex) -> {id, state (hex)}. An action in one of them has app 'new' and its id */
 export function readTx(b, added) {
   if (b.length < 204 || b[0] !== 1 || b[65] !== 1 || b[66] !== 0 || b[67] !== 1 || b[68] !== 3) return null;
   const key = (i) => b.subarray(69 + i * 32, 101 + i * 32), ix = 197; if (b[ix] !== 1 || b[ix + 1] !== 2 || b[ix + 2] !== 2 || b[ix + 3] !== 0 || b[ix + 4] !== 1) return null;
-  const len = b[ix + 5], end = ix + 6 + len, rest = b.length - end; if (len > 127 || (rest && rest !== SEAL && rest !== KEY + SEAL)) return null;
-  const program = key(2).toString('hex'), own = added?.get(program), app = own ? 'new' : PROGRAM.get(program); if (!app || key(1).toString('hex') !== (own ? own.state : STATE[app])) return null;
-  return { sig: b.subarray(1, 65), signer: key(0), app, ...(own && { id: own.id }), stamp: b.subarray(165, 197), data: b.subarray(ix + 6, end), message: b.subarray(65, end), ...(rest > SEAL && { pub: b.subarray(end, end + KEY) }), ...(rest && { seal: b.subarray(b.length - SEAL) }) };
+  const len = b[ix + 5], end = ix + 6 + len, rest = b.length - end, program = key(2).toString('hex'), own = added?.get(program), app = own ? 'new' : PROGRAM.get(program), big = app === 'solana';
+  // behind an action of `solana` stands the transaction, and its fingerprint is what the signature covers
+  if (len > 127 || (big ? len !== 33 || rest <= SEAL || rest > SEAL + MOST_TX || !sha(b.subarray(end, b.length - SEAL)).equals(b.subarray(ix + 7, end)) : rest && rest !== SEAL && rest !== KEY + SEAL)) return null;
+  if (!app || key(1).toString('hex') !== (own ? own.state : STATE[app])) return null;
+  return { sig: b.subarray(1, 65), signer: key(0), app, ...(own && { id: own.id }), stamp: b.subarray(165, 197), data: b.subarray(ix + 6, end), message: b.subarray(65, end), ...(big ? { more: b.subarray(end, b.length - SEAL) } : rest > SEAL && { pub: b.subarray(end, end + KEY) }), ...(rest && { seal: b.subarray(b.length - SEAL) }) };
 }
 export const signed = (t) => { try { return verify(null, t.message, createPublicKey({ key: Buffer.concat([DER, t.signer]), format: 'der', type: 'spki' }), t.sig); } catch { return false; } };
 /** what is in a finished block, without the engine */

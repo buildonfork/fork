@@ -1,5 +1,8 @@
 *
 !server.mjs
+!signer.mjs
+!l2
+!l2/**
 !package.json
 !lib
 !lib/**

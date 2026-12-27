@@ -18,8 +18,9 @@ FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd
 COPY --from=firedancer /out /firedancer
 ENV NODE_ENV=production HOST=0.0.0.0 DATA_DIR=/data TRUST_PROXY=1 RUN_AS=1000
 WORKDIR /app
-COPY package.json server.mjs engine.wasm ./
+COPY package.json server.mjs signer.mjs engine.wasm ./
 COPY lib ./lib
+COPY l2 ./l2
 COPY apps/built ./apps/built
 COPY tools/build.mjs ./tools/build.mjs
 COPY builds/out ./builds/out

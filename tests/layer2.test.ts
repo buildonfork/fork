@@ -1,0 +1,31 @@
+import { beforeEach, expect, test, vi } from 'vitest'; import { build, numberOf, parse, show, wrap, type Wish } from '@/lib/layer-live'; import { CHAIN_SIDE, COIN, LOCK, MINTER, SOLANA_SIDE, TOKEN, TOKEN22, holding, once, read } from '@/lib/layer';
+import { NONE, dsa, freshAddress, signerOf } from '@/lib/quantum'; import { b58, fromB64, fromHex, readAct, toHex } from '@/lib/wire'; import { Memory } from './memory';
+/** the actions of the page /layer2, read back by the code of the site and by the code of the server */
+const k = (n: number) => new Uint8Array(32).fill(n), id = k(9), mint = b58(k(5)), to = b58(k(6)), someone = async () => signerOf(freshAddress((await dsa()).keygen(k(1)).publicKey), k(1), NONE), u64 = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset).getBigUint64(at, true), u32 = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset).getUint32(at, true);
+beforeEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+test('a move and a gift, on both sides: the bytes say exactly what the person wanted', async () => {
+  const s = await someone(), who = b58(s.address);
+  for (const side of ['solana', 'chain'] as const) for (const what of ['move', 'give'] as const) {
+    const w: Wish = { side, do: what, to, amount: 250_000_001n }, { inner, words } = build(id, s.address, 77n, mint, w), t = wrap(words, inner, s.seal(words)), a = readAct(t)!, r = read(inner)!, here = side === 'solana', last = r.ixs[r.ixs.length - 1];
+    expect([a.kind, a.safe, a.data.open, a.data.tx, b58(a.from), numberOf(t)]).toEqual(['solana', true, 0, toHex(inner), who, 77n]); expect(t.length).toBe(1 + 64 + words.length + inner.length + 2420); expect(inner.length).toBeLessThanOrEqual(1232); expect(r.stamp).toBe(b58(id)); expect((await dsa()).verify(t.slice(-2420), words, s.pub, { context: s.address })).toBe(true);
+    if (what === 'move') { expect(r.signers).toEqual([who, once(s.address, 77n)]); expect(last.program).toBe(here ? LOCK : MINTER); expect([u32(last.data, 9), b58(last.data.subarray(13, 45)), u64(last.data, 45), last.data.subarray(53).some((v) => v)]).toEqual([here ? CHAIN_SIDE : SOLANA_SIDE, to, w.amount, false]); }
+    else { const program = here ? TOKEN : TOKEN22, coin = here ? mint : COIN; expect(r.signers).toEqual([who]); expect(last).toMatchObject({ program, keys: [holding(who, coin, program), coin, holding(to, coin, program), who] }); expect(u64(last.data, 1)).toBe(w.amount); }
+  }
+});
+test('from the press to the server: the key comes along once, and the one-time address belongs to the number of the action', async () => {
+  const box = new Map<string, string>(), sent: { path: string; body: { tx: string; link?: string } }[] = []; let status = 200;
+  vi.stubGlobal('indexedDB', new Memory()); vi.stubGlobal('window', globalThis); vi.stubGlobal('document', { hidden: true, addEventListener() {} }); vi.stubGlobal('localStorage', { getItem: (q: string) => box.get(q) ?? null, setItem: (q: string, v: string) => box.set(q, v) });
+  const layer = { on: true, coin: { name: 'Test', ticker: 'TEST', mint, places: 6 }, solana: { slug: 'test-solana', id: toHex(id) }, chain: { slug: 'test-coin', id: toHex(k(8)) }, locked: '5', supply: '3', coming: '2', going: '0', match: true, paused: false, limit: { most: '9', toChain: '1', toSolana: '0' }, need: 2, signers: [], mine: { solana: '7', chain: '3', got: true }, moves: [] };
+  vi.stubGlobal('fetch', async (url: string, i?: RequestInit) => { const path = new URL(url).pathname; if (i?.method !== 'POST') return new Response(JSON.stringify(layer)); sent.push({ path, body: JSON.parse(String(i.body)) }); if (status !== 200) { const r = new Response(JSON.stringify({ error: 'Send the key along.' }), { status }); status = 200; return r; } return new Response(JSON.stringify({ n: 12 })); });
+  const live = await import('@/lib/layer-live'), { readTx } = await import('../chain/lib/bytes.mjs'); await live.refresh(); const right = (s: (typeof sent)[number], slug: string, first: boolean) => { const t = fromB64(s.body.tx), a = readAct(t)!, r = read(fromHex(String(a.data.tx)))!; expect(s.path).toBe(`/c/${slug}/act`); expect(readTx(Buffer.from(t))!.app).toBe('solana'); expect(r.signers[1]).toBe(once(a.from, numberOf(t))); expect(!!s.body.link).toBe(first); if (first) { const l = fromB64(s.body.link!); expect(readAct(l)!.pub).toBeTruthy(); expect(numberOf(l)).toBeLessThan(numberOf(t)); } return numberOf(t); };
+  expect(await live.moveCoins('solana', 5n)).toBe(12); const a = right(sent[0], 'test-solana', true); await live.moveCoins('solana', 5n); expect(right(sent[1], 'test-solana', false)).toBeGreaterThan(a); await live.moveCoins('chain', 5n); right(sent[2], 'test-coin', true);
+  // a server that forgot the key gets it once more
+  status = 409; await live.moveCoins('chain', 5n); right(sent[3], 'test-coin', false); right(sent[4], 'test-coin', true); expect(sent[4].body.tx).toBe(sent[3].body.tx); status = 400; await expect(live.moveCoins('chain', 5n)).rejects.toThrow('Send the key along.');
+  const pal = live.friend(); expect(live.friend()).toBe(pal); expect(live.badAddress(pal)).toBe(''); expect(live.badAddress('abc')).toMatch(/not a full address/); await live.giveCoins(pal, 1n); expect(JSON.parse(box.get('fork-l2-given')!)).toMatchObject([{ to: pal, amount: '1', n: 12 }]);
+});
+test('amounts, the way people type them', () => {
+  expect(['1000', '0.5', '0,5', '.25', '12.', '1.0000001', '', '.', '-1', '1e3', ' 7 '].map(parse)).toEqual([1000_000_000n, 500_000n, 500_000n, 250_000n, 12_000_000n, null, null, null, null, null, 7_000_000n]); expect([0n, 1_000_000_000n, 1_250_500_000n, 1n].map(show)).toEqual(['0', '1,000', '1,250.5', '0.000001']);
+});
+test('the button "Check the signature" says right to a real one and wrong to a bent one', async () => {
+  const { rightAct, linkOf } = await import('@/lib/quantum'), s = await someone(), { inner, words } = build(id, s.address, 77n, mint, { side: 'chain', do: 'move', to, amount: 5n }), t = wrap(words, inner, s.seal(words)); expect(await rightAct(t, s.pub)).toBe(true); const bent = t.slice(); bent[bent.length - 9] ^= 1; expect(await rightAct(bent, s.pub)).toBe(false); expect(await rightAct(linkOf(s, id, 5n), s.pub)).toBe(true);
+});

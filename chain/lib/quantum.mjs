@@ -33,7 +33,10 @@ export class ForkKey {
   again(tx) { const message = tx.subarray(65); return Buffer.concat([tx.subarray(0, 1), NONE, message, this.sign(message)]); }
   /** the action that brings Fork's key to a chain. switch_: an old chain changes over with it */
   link(chainId, number, switch_ = false) { const m = linkMessage(this.address, chainId, number, switch_); return Buffer.concat([Buffer.from([1]), this.cert, m, this.pub, this.sign(m)]); }
+  /** a whole transaction of Solana. open: the list of Solana's programs for this chain instead */
+  solana(chainId, number, more, open = false) { const m = solanaMessage(this.address, chainId, number, more, open); return Buffer.concat([Buffer.from([1]), NONE, m, more, this.sign(m)]); }
   /** puts the signature in the empty place at the end of a block that Fork's server made */
   seal(block, chainId, address) { this.sign(Buffer.concat([Buffer.from('fork: I made this block '), chainId, block.subarray(112, 144)]), address).copy(block, block.length - SEAL); return block; }
 }
+export function solanaMessage(address, chainId, number, more, open = false) { const stamp = Buffer.alloc(32); Buffer.from(chainId).copy(stamp, 0, 0, 24); stamp.writeBigUInt64LE(BigInt(number), 24); return Buffer.concat([Buffer.from([1, 0, 1, 3]), address, sha('fork state solana'), sha('fork app solana'), stamp, Buffer.from([1, 2, 2, 0, 1, 33, open ? 21 : 20]), sha(more)]); }
 export function linkMessage(address, chainId, number, switch_ = false) { const stamp = Buffer.alloc(32); Buffer.from(chainId).copy(stamp, 0, 0, 24); stamp.writeBigUInt64LE(BigInt(number), 24); return Buffer.concat([Buffer.from([1, 0, 1, 3]), address, sha('fork state keys'), sha('fork app keys'), stamp, Buffer.from([1, 2, 2, 0, 1, 1, switch_ ? 11 : 10])]); }

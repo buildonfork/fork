@@ -21,6 +21,8 @@ The coin stays on Solana. Its chain is where people do things together: take a c
 9. The apps are Solana programs written in Rust (`chain/apps`). New ones can join the running chain `fork` through a block (`chain/builds`): people send ideas, Fork picks one, AI writes the app, Fork checks it, anybody can try it at [buildonfork.com/build](https://buildonfork.com/build), and holders vote.
 10. Fork This (`chain/lib/tweets.mjs`, `chain/lib/bot.mjs`): reply "fork this @ForkThisBot" under a post on X, or paste its link at [buildonfork.com/this](https://buildonfork.com/this), and the post gets its own chain. Block 1 carries the fingerprint of the post, not its words. An AI picks the name and the two sides, and refuses hate, private people and minors.
 11. Chain Pairs (`chain/lib/pairs.mjs`, `src/lib/pair-tx.ts`): a coin can be paired with the coin of another chain instead of SOL. All of it goes into a Raydium pool that is locked, and the new coin gets its own chain. Other coins can be launched on that one too, up to 4 levels. How it works: [docs/PAIRS.md](docs/PAIRS.md).
+12. Layer 2, a test ([buildonfork.com/layer2](https://buildonfork.com/layer2)): a test coin without a value moves onto its own chain and back, with Hyperlane's official programs, unchanged. The engine runs whole Solana transactions for it. Three signers each run every block again, and two have to agree (`chain/signer.mjs`, `chain/lib/layer.mjs`). In this test the Solana side is a copy on Fork's server, and Fork runs all three signers. No real coin moves. How it works: [docs/LAYER2.md](docs/LAYER2.md).
+13. Every chain answers like a Solana network at `POST /rpc/<chain>`, read only, so Solana's explorer can open it (`chain/lib/rpc.mjs`).
 
 ## Run it on your computer
 
@@ -50,7 +52,7 @@ Tests:
 ```
 npx tsc --noEmit
 npx vitest run
-cd chain && node --test server.test.mjs quantum.test.mjs holders.test.mjs builds.test.mjs witness.test.mjs
+cd chain && node --test server.test.mjs quantum.test.mjs layer.test.mjs rpc.test.mjs anchor.test.mjs holders.test.mjs builds.test.mjs witness.test.mjs
 ```
 
 A few tests in `tests/` need a local copy of Solana (surfpool) or a running test server. They are skipped without it.
@@ -60,7 +62,7 @@ A few tests in `tests/` need a local copy of Solana (surfpool) or a running test
 The SHA-256 of `chain/engine.wasm` in this repository is
 
 ```
-de495030028eab79ec7c6ee175fa8097f2264e637a1b17a49d39e417bc420507
+0146fee9f2b8d92ef50774ad1aedcc3230db79f5ac9e501fcf5bf447a739819b
 ```
 
 Check it with `shasum -a 256 chain/engine.wasm`. The live server names its own at https://chain.buildonfork.com/health, under `engine`.
@@ -81,7 +83,8 @@ Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes fo
 - Hard forks: splitting a coin launched on Fork into two.
 - The Island and The Arena.
 - Blocks made by holders, and new apps, on other chains than `fork`.
-- Writing a fingerprint of all chains to Solana every hour.
+- Writing a fingerprint of all chains into Solana. The code is here ([docs/ANCHOR.md](docs/ANCHOR.md)), but it is not switched on.
+- Layer 2 with real coins. That needs signers who are not Fork, and a security check from outside.
 - Launching an app from an idea without Fork's hand. Today Fork picks the idea, checks the app and opens the vote.
 
 ## Good to know
@@ -92,7 +95,7 @@ Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes fo
 - Nothing on a Fork chain has a price, and no real coin ever moves onto one. A coin on Solana can lose all its value, and burned coins are gone forever.
 - The questions in `chain/lib/quiz.json` are samples. The live site uses others.
 
-More: [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md), [docs/PAIRS.md](docs/PAIRS.md), [docs/QUANTUM.md](docs/QUANTUM.md).
+More: [docs/LAYER2.md](docs/LAYER2.md), [docs/ANCHOR.md](docs/ANCHOR.md), [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md), [docs/PAIRS.md](docs/PAIRS.md), [docs/QUANTUM.md](docs/QUANTUM.md).
 
 ## License
 

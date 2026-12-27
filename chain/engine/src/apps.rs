@@ -129,9 +129,16 @@ fn fits(b: &[u8]) -> bool {
     list(32, 56, 56, 16, 8, 32) == Some(true) && list(40, 60, 64, 16, 24, 32) == Some(true)
 }
 
+/// a file as it came. Programs for `world` are bigger than the ones of new apps, and are not made ready here
+pub fn bytes(print: &H) -> Option<Vec<u8>> {
+    FILES.with_borrow(|f| match f.get(print) {
+        Some(File::Bytes(b)) => Some(b.clone()),
+        _ => None,
+    })
+}
 /// keeps a program in memory. None = too big
 pub fn keep(bytes: &[u8]) -> Option<H> {
-    if bytes.len() > MOST_PROGRAM {
+    if bytes.len() > crate::world::MOST_FILE {
         return None;
     }
     let print = sha(&[bytes]);

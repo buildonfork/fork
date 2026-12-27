@@ -22,7 +22,7 @@ if (a === 'get') {
   writeFileSync(`${b}/chains.json`, JSON.stringify(chains)); console.log(chains.length, 'chains,', prints.size, 'files of apps');
 } else {
   const all = JSON.parse(readFileSync(`${a}/chains.json`)), chains = only ? all.filter((c) => only.split(',').includes(c.parent?.slug ?? c.slug)) : all, now = new Engine(), old = new Engine(load(b)), t = performance.now(); let blocks = 0, made = 0, actions = 0, done = 0;
-  if (existsSync(`${a}/files`)) for (const n of readdirSync(`${a}/files`)) { const f = readFileSync(`${a}/files/${n}`); if (f.length <= 65536 && f.readUInt32BE(0) === 0x7f454c46) for (const e of [now, old]) if (e.x.file) assert.equal(e.call('file', f), 0); }
+  if (existsSync(`${a}/files`)) for (const n of readdirSync(`${a}/files`)) { const f = readFileSync(`${a}/files/${n}`); if (f.length <= 400000 && f.readUInt32BE(0) === 0x7f454c46) for (const e of [now, old]) if (e.x.file) assert.equal(e.call('file', f), 0); }
   /** three copies: the new engine checks, the new engine makes, the old engine makes */
   const play = (c, ids) => {
     done++; const file = readFileSync(`${a}/${c.slug}.bin`); assert.equal(now.id(ids[0]).toString('hex'), c.id); assert.deepEqual(old.id(ids[2]), now.id(ids[1]));
@@ -31,9 +31,10 @@ if (a === 'get') {
     for (let at = 0, n = c.first; at < file.length; n++) {
       const block = file.subarray(at + 4, (at += 4 + file.readUInt32LE(at))), txs = txsOf(block), time = block.readBigInt64LE(8); hash = block.subarray(112, 144).toString('hex');
       assert.equal(now.check(ids[0], block), 0, `${c.slug} ${n}: ${now.err()}`);
-      const end = endOf(block), maker = block.length === end + 96 ? block.subarray(end, end + 32) : null; if (maker) made++;
+      const end = endOf(block), maker = [32, 96, 2452].includes(block.length - end) ? block.subarray(end, end + 32) : null; if (maker) made++;
       // a holder's block is made again with the holder's key. Only the holder can sign, so the signature is taken over
-      const again = (e, id) => { if (!maker) return e.make(id, time, txs); const m = e.makeBy(id, time, txs, maker), b = Buffer.from(m.block); block.copy(b, end + 32, end + 32); return { ...m, block: b }; };
+      // The same for the new signatures, and a block in a list may have left its own to a later one
+      const again = (e, id) => { const m = maker ? e.makeBy(id, time, txs, maker) : e.make(id, time, txs), b = Buffer.from(m.block), open = end + (maker ? 32 : 0); block.copy(b, open, open); return { ...m, block: b.length === open + 2420 ? b.subarray(0, block.length) : b }; };
       const x = again(now, ids[1]), y = again(old, ids[2]);
       assert.deepEqual(x.block, block, `${c.slug} ${n} new`); assert.deepEqual(y.block, block, `${c.slug} ${n} old`); assert.deepEqual(x.why, y.why); blocks++; actions += txs.length; born(n);
     }

@@ -2,6 +2,7 @@
 use {
     crate::apps::{self, App, MOST_APPS, MOST_STATE, MOST_UNITS},
     crate::quantum,
+    crate::world::{self, World},
     litesvm::LiteSVM,
     sha2::{Digest, Sha256},
     solana_account::{Account, ReadableAccount},
@@ -24,7 +25,7 @@ pub fn hex(h: &H) -> String {
     h.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-const APPS: [&str; 7] = ["crown", "wall", "names", "vote", "fuel", "apps", "keys"];
+const APPS: [&str; 8] = ["crown", "wall", "names", "vote", "fuel", "apps", "keys", "solana"];
 const CODE: [&[u8]; 4] = [include_bytes!("../../apps/built/crown.so"), include_bytes!("../../apps/built/wall.so"), include_bytes!("../../apps/built/names.so"), include_bytes!("../../apps/built/vote.so")];
 /// the apps that settings can name. The vote app came later: every chain has it, and its state appears with the first vote,
 /// so all older blocks keep their fingerprints
@@ -36,6 +37,8 @@ const FUEL: usize = 4;
 const ADD: usize = 5;
 /// `keys` is no program: it gives a person their quantum-safe key, and it switches a chain over
 const KEYS: usize = 6;
+/// `solana` is no program: behind its actions stands a whole transaction of Solana, see world.rs
+const SOLANA: usize = 7;
 /// new apps are 16, 17, 18, ... in the order they came
 pub const NEW: usize = 16;
 const TILES: usize = 64 * 64;
@@ -251,6 +254,14 @@ enum No {
     /// the program with this fingerprint is not in memory
     File(H),
 }
+impl From<world::Fail> for No {
+    fn from(f: world::Fail) -> Self {
+        match f {
+            world::Fail::Say(t) => No::Say(t),
+            world::Fail::File(h) => No::File(h),
+        }
+    }
+}
 impl From<String> for No {
     fn from(t: String) -> Self {
         No::Say(t)
@@ -327,6 +338,8 @@ struct Action<'a> {
     key: Option<&'a [u8]>,
     /// the new signature
     seal: Option<&'a [u8]>,
+    /// only in an action of `solana`: the transaction. Its fingerprint is in the data, so the signature covers it
+    more: &'a [u8],
 }
 const DATA_AT: usize = 203;
 impl<'a> Action<'a> {
@@ -341,13 +354,21 @@ impl<'a> Action<'a> {
         if !shape {
             return None;
         }
-        let (key, seal) = match rest.len() {
-            0 => (None, None),
-            SIGNED => (None, Some(rest)),
-            KEYED => (Some(&rest[..quantum::KEY]), Some(&rest[quantum::KEY..])),
+        let solana = ADDRESSES.with(|l| l[SOLANA].0 == b[133..165]);
+        let (key, seal, more) = match rest.len() {
+            n if solana => {
+                let (more, seal) = rest.split_at(n.checked_sub(SIGNED).filter(|n| (1..=world::MOST_TX).contains(n))?);
+                if b[DATA_AT..].len() != 33 || b[DATA_AT + 1..] != sha(&[more]) {
+                    return None;
+                }
+                (None, Some(seal), more)
+            }
+            0 => (None, None, &rest[..0]),
+            SIGNED => (None, Some(rest), &rest[..0]),
+            KEYED => (Some(&rest[..quantum::KEY]), Some(&rest[quantum::KEY..]), &rest[..0]),
             _ => return None,
         };
-        Some(Self { data: &b[DATA_AT..], plain: b, key, seal, signature: &b[1..65], message: &b[65..], signer: b[69..101].try_into().ok()?, program: b[133..165].try_into().ok()?, state: b[101..133].try_into().ok()?, number: u64::from_le_bytes(b[189..197].try_into().ok()?) })
+        Some(Self { data: &b[DATA_AT..], plain: b, key, seal, more, signature: &b[1..65], message: &b[65..], signer: b[69..101].try_into().ok()?, program: b[133..165].try_into().ok()?, state: b[101..133].try_into().ok()?, number: u64::from_le_bytes(b[189..197].try_into().ok()?) })
     }
     fn chain(&self) -> &[u8] {
         &self.message[100..124]
@@ -368,6 +389,8 @@ pub struct Chain {
     /// the apps that came in through a block, and the only key that may add one
     added: Vec<App>,
     apps_admin: Option<H>,
+    /// Solana's programs and accounts, once Fork has opened them
+    world: Option<Box<World>>,
     /// The quantum-safe keys, by address
     keys: BTreeMap<H, Rc<[u8]>>,
     /// the address whose key signs the blocks of Fork's server. From then on nothing else than new signatures is good
@@ -410,7 +433,7 @@ impl Chain {
             return Err("This chain has a parent. Fork it from there.".into());
         }
         let id = sha(&[b"fork chain v1", cfg]);
-        let mut c = Self { id, svm: BASE.with(|b| b.clone()), state: State::new(), people: BTreeMap::new(), free: 0, apps: [false; 3], votes: false, fuel: None, added: vec![], apps_admin: None, keys: BTreeMap::new(), guard: None, wants: None, since: None, open: (0, None), done: 0, changed: BTreeSet::new(), units: 0, by_browser: false, head: 0, head_hash: id, head_time: 0 };
+        let mut c = Self { id, svm: BASE.with(|b| b.clone()), state: State::new(), people: BTreeMap::new(), free: 0, apps: [false; 3], votes: false, fuel: None, added: vec![], apps_admin: None, world: None, keys: BTreeMap::new(), guard: None, wants: None, since: None, open: (0, None), done: 0, changed: BTreeSet::new(), units: 0, by_browser: false, head: 0, head_hash: id, head_time: 0 };
         c.settle(&s)?;
         Ok(c)
     }
@@ -769,6 +792,46 @@ impl Chain {
     }
     fn set_clock(&mut self, n: u64, time: i64) {
         self.svm.set_sysvar(&Clock { slot: n, epoch_start_timestamp: 0, epoch: 0, leader_schedule_epoch: 0, unix_timestamp: time.div_euclid(1000) });
+        if let Some(w) = self.world.as_mut() {
+            w.set_clock(n, time);
+        }
+    }
+    /// 21 opens Solana's programs on this chain, 20 is a transaction. Answers how much computing it used
+    fn run_solana(&mut self, a: &Action, time: i64, rec: &mut Sha256) -> Result<Option<u64>, No> {
+        match (a.data[0], self.world.is_some()) {
+            (21, false) => {
+                if self.guard != Some(a.signer) || self.by_browser {
+                    return Err("Only Fork can add or pause an app.".into());
+                }
+                let mut w = World::open(a.more)?;
+                w.set_clock(self.head + 1, time);
+                rec.update(b"open");
+                self.world = Some(Box::new(w));
+                self.count_world();
+                Ok(None)
+            }
+            (20, true) => {
+                let room = MOST_BLOCK_UNITS.saturating_sub(self.units);
+                let w = self.world.as_mut().expect("it is there");
+                let (units, leaves) = w.run(a.more, a.signer, a.number, room, rec)?;
+                self.units += units;
+                for (slot, leaf) in leaves {
+                    self.state.put(slot, leaf);
+                }
+                Ok(Some(units))
+            }
+            (20, false) => Err("This chain does not have Solana's programs.".into()),
+            (21, true) => Err("This chain has Solana's programs already.".into()),
+            _ => Err("This is not an action a chain can read.".into()),
+        }
+    }
+    fn count_world(&mut self) {
+        let slot = state_address(SOLANA).to_bytes();
+        let leaf = self.world.as_ref().map(|w| sha(&[&slot, &w.list()]));
+        self.state.put(slot, leaf);
+    }
+    pub fn world(&self) -> Option<&World> {
+        self.world.as_deref()
     }
     /// an action in one of the four old apps
     fn run_old(&mut self, app: usize, signer: H, raw: &[u8], rec: &mut Sha256) -> Result<(), No> {
@@ -837,12 +900,18 @@ impl Chain {
             self.set_person(a.signer, Some(Person { last: a.number, day, used }));
             return Ok(None);
         }
+        // Fork carries the coins of everybody from one side to the other, that is no use of its own
+        if app == SOLANA && self.guard == Some(a.signer) {
+            let units = self.run_solana(&a, time, rec)?;
+            self.set_person(a.signer, Some(Person { last: a.number, day, used }));
+            return Ok(units);
+        }
         // first the free ones, then fuel
         let pay = used >= self.free;
         if pay && !self.fuel.as_ref().is_some_and(|f| f.left.get(&a.signer).is_some_and(|n| *n >= f.price)) {
             return Err(if self.fuel.is_some() { "Your free actions for today are used up, and there is no fuel left." } else { "Your free actions for today are used up." }.into());
         }
-        let units = if app >= NEW { Some(self.run_new(app - NEW, a.signer, a.data, rec)?) } else { self.run_old(app, a.signer, a.plain, rec)?; None };
+        let units = if app == SOLANA { self.run_solana(&a, time, rec)? } else if app >= NEW { Some(self.run_new(app - NEW, a.signer, a.data, rec)?) } else { self.run_old(app, a.signer, a.plain, rec)?; None };
         if pay {
             if let Some(f) = self.fuel.as_mut() {
                 let left = f.left.get(&a.signer).copied().unwrap_or(0) - f.price;
@@ -928,6 +997,7 @@ impl Chain {
         let signers: BTreeMap<H, Option<Person>> = b.txs.iter().filter_map(|t| Action::read(t)).map(|a| (a.signer, self.people.get(&a.signer).copied())).collect();
         let before: Vec<Option<Vec<u8>>> = if b.txs.is_empty() { vec![] } else { (0..APPS.len()).map(|a| self.read(a)).collect() };
         let votes = self.votes;
+        let world = self.world.is_some();
         let fuel = if b.txs.is_empty() { None } else { self.fuel.clone() };
         let (added, admin) = (self.added.clone(), self.apps_admin);
         let (guard, since) = (self.guard, self.since);
@@ -952,6 +1022,15 @@ impl Chain {
             if !b.txs.is_empty() {
                 self.put_back(fuel);
                 self.put_apps_back(added, admin);
+                if !world {
+                    if self.world.take().is_some() {
+                        self.count_world();
+                    }
+                } else if let Some(back) = self.world.as_mut().map(|w| w.undo()) {
+                    for (slot, leaf) in back {
+                        self.state.put(slot, leaf);
+                    }
+                }
                 for address in fresh {
                     self.keys.remove(&address);
                     self.count_key(&address);

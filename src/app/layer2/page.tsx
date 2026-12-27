@@ -1,0 +1,1 @@
+import type { Metadata } from 'next'; import { LayerPage } from '@/ui/layer2'; export const metadata: Metadata = { title: 'Layer 2', description: 'Move a test coin from a copy of Solana onto its own chain, send it there, and bring it back.' }; export default function Page() { return <LayerPage />; }

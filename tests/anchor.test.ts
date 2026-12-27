@@ -1,0 +1,16 @@
+// The browser's side of "every chain stands in Solana", against the bytes the server really makes
+import { createHash } from 'node:crypto'; import { expect, test } from 'vitest'; import { checkAnchor, type Anchor } from '@/lib/anchor';
+import { climb, leafOf, memoTx, pathOf, tree, wordsOf } from '../chain/lib/anchor.mjs';
+const h = (t: string) => createHash('sha256').update(t).digest(), hex = (t: string) => h(t).toString('hex'), list = Array.from({ length: 58 }, (_, i) => ({ id: hex('id' + i), height: 100 + i, hash: hex('hash' + i) }));
+const { b58 } = await import('@/lib/wire'), { readFileSync } = await import('node:fs'), layers = tree(list.map((c) => leafOf(c.id, c.height, c.hash))), root = layers.at(-1)[0] as Buffer, stamp = b58(h('block')), made = memoTx(h('secret'), wordsOf(58, root), stamp), by = b58(made.tx.subarray(69, 101));
+const proof = (i: number): Anchor => ({ sig: made.sig, slot: 1, time: 1, count: 58, root: root.toString('hex'), height: list[i].height, hash: list[i].hash, path: pathOf(layers, i) as Anchor['path'], by }), there = (raw: Uint8Array = made.tx, failed = false) => async () => ({ raw: new Uint8Array(raw), failed });
+test('every chain in it is found, with the hash this browser worked out', async () => { expect(climb).toBeTruthy(); for (const i of [0, 1, 30, 56, 57]) expect(await checkAnchor(list[i].id, proof(i), list[i].hash, there())).toEqual({ ok: true }); });
+test('a changed block, another chain, another height: wrong', async () => { expect((await checkAnchor(list[3].id, proof(3), hex('changed'), there())).ok).toBe(false); expect((await checkAnchor(list[4].id, proof(3), list[3].hash, there())).ok).toBe(false); expect((await checkAnchor(list[3].id, { ...proof(3), height: 999 }, list[3].hash, there())).ok).toBe(false); });
+test('Solana says something else, nothing, or cannot be asked', async () => {
+  const other = memoTx(h('secret'), wordsOf(58, h('lie')), stamp), stranger = memoTx(h('stranger'), wordsOf(58, root), stamp), ask = (p: Partial<Anchor>, f: Parameters<typeof checkAnchor>[3]) => checkAnchor(list[3].id, { ...proof(3), ...p }, list[3].hash, f);
+  expect((await ask({ sig: other.sig }, there(other.tx))).ok).toBe(false); expect((await ask({ sig: stranger.sig }, there(stranger.tx))).ok).toBe(false); expect((await ask({}, there(made.tx, true))).ok).toBe(false); expect((await ask({}, async () => null)).ok).toBe(false); expect((await ask({}, async () => 'old')).ok).toBe(null); expect((await ask({}, async () => { throw new Error('x'); })).ok).toBe(null); const bent = new Uint8Array(made.tx); bent[10] ^= 1; expect((await ask({ sig: b58(bent.subarray(1, 65)) }, there(bent))).ok).toBe(false); expect((await checkAnchor(list[3].id, proof(3), '', there())).ok).toBe(null);
+});
+test('it is off until somebody pays for it', () => { expect(readFileSync('chain/server.mjs', 'utf8')).toMatch(/if \(anchor && E\.ANCHOR === '1'\) setInterval/); });
+test('the id of an action in Solana’s explorer is the one our server answers to', async () => {
+  const { explorerId } = await import('@/ui/in-explorer'), { sigOf } = (await import('../chain/lib/rpc.mjs' as string)) as { sigOf: (t: Buffer) => string }, old = Buffer.alloc(203 + 5, 7), safe = Buffer.alloc(203 + 5 + 2420, 9); old[202] = 5; safe[202] = 5; for (const t of [old, safe]) expect(await explorerId(new Uint8Array(t))).toBe(sigOf(t));
+});

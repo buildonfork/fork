@@ -22,7 +22,7 @@ export const linkOf = (s: Signer, chainId: Uint8Array, count: bigint) => { const
 export const words = (s: Signer, text: string) => joined(s.cert, s.pub, s.seal(enc.encode(text)));
 /** did the maker of this block sign it, for this chain? */
 /** is the new signature of an action right? pub: the key that the chain knows for this address, or the one the action brings */
-export async function rightAct(tx: Uint8Array, pub: Uint8Array): Promise<boolean> { const a = readAct(tx); if (!a?.safe) return false; const end = tx.length - SEAL - (a.pub ? a.pub.length : 0); return (await dsa()).verify(tx.slice(-SEAL), tx.slice(65, end), a.pub ?? pub, { context: tx.slice(69, 101) }); }
+export async function rightAct(tx: Uint8Array, pub: Uint8Array): Promise<boolean> { const a = readAct(tx); if (!a?.safe) return false; /* what is signed ends with the message. Behind it can stand a new key, or a whole Solana transaction, and the message has its fingerprint */ const end = 203 + tx[202]; return (await dsa()).verify(tx.slice(-SEAL), tx.slice(65, end), a.pub ?? pub, { context: tx.slice(69, 101) }); }
 export async function rightSeal(b: { raw: Uint8Array; hash: Uint8Array }, chainId: Uint8Array, maker: Uint8Array, pub: Uint8Array): Promise<boolean> { return (await dsa()).verify(b.raw.slice(-SEAL), joined(enc.encode('fork: I made this block '), chainId, b.hash), pub, { context: maker }); }
 
 // ---- the code to save. Whoever has it can sign as this person

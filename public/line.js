@@ -42,7 +42,8 @@ async function does(id, b, n, last) {
   const found = [], news = b.length > 276 ? actsOf(b, appsProgram).filter((t) => t[203] === 8 && t.length >= 277) : []; if (news.length && (await follows(b, n, last))) for (const t of news) found.push(await files(n, t));
   const check = () => give(b, (a, l) => x.check(id, a, l)); let code = check();
   // the engine names a program we did not see: get it and ask once more. Still 9 = never right
-  if (code === 9) { const p = await fileOf(n, 'The program of an app', hex(out())); if (x.file) give(p, x.file); code = check(); }
+  // a block of Layer 2 can name several, so it asks until the engine has all of them. The same one twice = never right
+  for (const had = new Set(); code === 9; ) { const print = hex(out()); if (had.has(print)) break; had.add(print); const p = await fileOf(n, 'The program of an app', print); if (x.file) give(p, x.file); code = check(); }
   if (code) throw new Wrong(n, code, SAY[code] ?? 'The block is not right.'); for (const f of found) f();
 }
 /** fetches the engine and starts it. Gives back how big the file is */

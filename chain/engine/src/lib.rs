@@ -3,3 +3,4 @@ mod apps;
 mod chain;
 mod quantum;
 mod wasm;
+mod world;

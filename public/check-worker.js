@@ -4,8 +4,10 @@ onmessage = async (e) => {
   const { slug, tamper, follow } = e.data; base = e.data.base; onApp = (name, files, gone) => postMessage({ kind: 'app', name, files, gone: !!gone }); onFuel = (n, own, id, raw) => postMessage({ kind: 'fuel', n, slug: own, id, raw }); const t0 = performance.now(); let checked = 0;
   try {
     const bytes = await engine(); postMessage({ kind: 'engine', engineHash, bytes });
-    let said = 0; const line = await walk(slug, (n, own, hash, ms, done, of, force) => { checked = done; const now = performance.now(); if (!force && now - said < 40) return; said = now; postMessage({ kind: 'progress', n, of, checked, slug: own, ok: true, hash, ms }); }, tamper);
-    postMessage({ kind: 'done', ok: true, checked, ms: performance.now() - t0, engineHash, quantum: line.quantum }); if (!follow) return;
+    // the newest block of this chain that stands in Solana. Its hash is worked out here, on the way
+    const anchor = await get(`/anchor?chain=${slug}`, 'json').catch(() => null); let mine = '';
+    let said = 0; const line = await walk(slug, (n, own, hash, ms, done, of, force) => { checked = done; if (anchor && n === anchor.height && own === slug) mine = hash; const now = performance.now(); if (!force && now - said < 40) return; said = now; postMessage({ kind: 'progress', n, of, checked, slug: own, ok: true, hash, ms }); }, tamper);
+    postMessage({ kind: 'done', ok: true, checked, ms: performance.now() - t0, engineHash, quantum: line.quantum, anchor: anchor && { ...anchor, mine, id: line.chain } }); if (!follow) return;
     // and now every new block, as it is made
     let es, heard = Date.now(), chain = Promise.resolve(), over = false;
     const one = async (b) => { const t = performance.now(); if (await line.one(b)) postMessage({ kind: 'live', n: line.next - 1, of: line.next - 1, checked: line.checked, slug, ok: true, hash: line.last, ms: performance.now() - t }); };

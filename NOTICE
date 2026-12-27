@@ -29,6 +29,18 @@ Quantum-safe signatures (ML-DSA-44). All MIT License, nothing of it is audited.
                                                           https://github.com/paulmillr/noble-post-quantum, inside public/ml-dsa.js
   License texts: public/engine/ML-DSA-LICENSES.txt
 
+Hyperlane, by Abacus Works. Apache License 2.0.
+  https://github.com/hyperlane-xyz/hyperlane-monorepo
+  chain/l2/mailbox.so, multisig_ism_message_id.so, collateral.so, synthetic.so: the finished programs as they run on
+  Solana, unchanged. Hyperlane has nothing to do with Fork
+
+Noop (spl-noop), a program of the Solana Program Library. Apache License 2.0.
+  https://github.com/solana-labs/solana-program-library
+  chain/l2/noop.so, unchanged
+
+chain/lib/noble.mjs is made by tools/noble.mjs out of @noble/curves 2.5.2 and @noble/hashes 2.5.1, by Paul Miller. MIT License.
+  License texts: public/engine/ML-DSA-LICENSES.txt
+
 chain/engine.wasm is built from chain/engine. It contains these crates, LiteSVM and the other
 Rust crates listed with their versions in chain/engine/Cargo.lock, each under its own license.
 

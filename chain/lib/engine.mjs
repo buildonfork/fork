@@ -1,3 +1,4 @@
+import { b58 } from './bytes.mjs';
 // The engine: one wasm file, numbers in, numbers out. The browsers run the very same file.
 export const WRONG = {
   1: 'The block is not in the right shape.', 2: 'The block does not have the next number.', 3: 'The block does not follow the one before it.',
@@ -47,6 +48,12 @@ export class Engine {
     if (this.x.apps(id)) return []; const b = this.#out(), l = []; let at = 0; const hex = () => b.toString('hex', at, (at += 32)), text = () => { const n = b[at++]; return b.toString('latin1', at, (at += n)); };
     while (at < b.length) { const a = { i: l.length, id: hex(), program: hex(), card: hex(), size: b.readUInt32LE(at), vote: b.readUInt16LE(at + 4), paused: b[at + 6] === 1, block: Number(b.readBigUInt64LE(at + 7)) }; at += 15; a.name = text(); a.by = text(); l.push(a); } return l;
   }
+  /** Solana's programs on this chain: how many accounts, their bytes, and what Fork took in. null = it has none. See docs/LAYER2.md */
+  world(id) { if (this.x.world(id)) return null; const b = this.#out(), programs = []; for (let i = 12; i < b.length; i += 64) programs.push({ address: b58(b.subarray(i, i + 32)), print: b.toString('hex', i + 32, i + 64) }); return { accounts: b.readUInt32LE(0), bytes: Number(b.readBigUInt64LE(4)), programs }; }
+  /** lamports u64, executable u8, owner 32, data. null = there is no such account */
+  account(id, address) { return this.#with(address, (p, n) => this.x.account(id, p, n)) ? null : this.#out(); }
+  /** the addresses of all accounts of a program */
+  owned(id, program) { if (this.#with(program, (p, n) => this.x.owned(id, p, n))) return []; const b = this.#out(), l = []; for (let i = 0; i < b.length; i += 32) l.push(b58(b.subarray(i, i + 32))); return l; }
   /** the raw state of an app: 0 to 3 are the old ones, 16 and up the new ones. null = this chain does not have it */
   read(id, app) { return this.x.read(id, app) ? null : this.#out(); }
   /** the raw state of the i-th new app */

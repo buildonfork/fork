@@ -61,7 +61,8 @@ function compare(job, rows, after) {
     const app = job.apps.get(a.app), r = rows[i++], said = sentence(r, app); if (said !== a.want) return { why: `action ${k + 1}: our engine says "${a.want || 'it worked'}", Firedancer says "${said || 'it worked'}"`, after };
     if (a.want) continue; if (app.old) { h.push(Buffer.from('ok'), u64(r.units), u64(5000)); for (const l of r.logs) h.push(u32(l.length), l); } else h.push(Buffer.from('new'), u64(r.units));
   }
-  if (!sha(...h).equals(job.receipts)) return { why: `the computing or the log lines are not the same. Firedancer: ${rows.map((r) => `${r.units}${r.logs.length ? ` and ${r.logs.length} lines` : ''}`).join(', ').slice(0, 300)}`, after };
+  // a whole Solana transaction is not run by the second engine yet, so then only the answers and the states of the apps can be compared
+  if (!job.acts.some((a) => a.name === 'solana') && !sha(...h).equals(job.receipts)) return { why: `the computing or the log lines are not the same. Firedancer: ${rows.map((r) => `${r.units}${r.logs.length ? ` and ${r.logs.length} lines` : ''}`).join(', ').slice(0, 300)}`, after };
   for (const [k, s] of after) if (!sha(s).equals(job.after.get(k))) return { why: `what the app ${job.apps.get(k).name} has saved is not the same`, after };
   return { why: '', after };
 }
@@ -96,7 +97,7 @@ export class Witness {
     if (w.from) { if (b.n < w.from.upTo) return; if (b.hash !== w.from.hash) { w.lost = true; w.from = null; this.notes.delete(c.slug); return this.log('SECOND ENGINE: other blocks than last time, it begins again at the next start:', c.slug); } Object.assign(w, { upTo: b.n, hash: b.hash, actions: w.from.actions, from: null }); return this.base(w); }
     if (w.bad || !this.on) return; const acts = [], apps = new Map(); let ran = 0;
     for (const { tx, want } of tried ?? b.txs.map((t) => ({ tx: t, want: '' }))) {
-      const t = readTx(tx, c.programs); if (!t && !want) throw new Error('there is an action in it that cannot be read'); if (!t || (want && !byApp(want, t.app))) continue; if (t.app === 'fuel' || t.app === 'apps' || t.app === 'keys') { if (!want) acts.push({ name: t.app }); continue; }
+      const t = readTx(tx, c.programs); if (!t && !want) throw new Error('there is an action in it that cannot be read'); if (!t || (want && !byApp(want, t.app))) continue; if (t.app === 'fuel' || t.app === 'apps' || t.app === 'keys' || t.app === 'solana') { if (!want) acts.push({ name: t.app }); continue; }
       const k = t.app === 'new' ? t.id : t.app; apps.set(k, this.app(w, k)); acts.push({ app: k, signer: Buffer.from(t.signer), data: Buffer.from(t.data), want }); if (!want) ran++;
     }
     if (!acts.length) { if (w.waiting) w.last.end = { n: b.n, hash: b.hash }; else { w.upTo = b.n; w.hash = b.hash; } return; }
