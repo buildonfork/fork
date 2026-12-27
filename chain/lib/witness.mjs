@@ -106,6 +106,8 @@ export class Witness {
   async go() {
     if (this.busy || this.over || !this.on) return; this.busy = true;
     try {
+      // right at the start, not only when the first action comes: until it runs, every block says "waiting"
+      if (this.sick && !(await this.begin())) return;
       while (this.line.length && !this.over) {
         const job = this.line[0], { w } = job; if (w.bad || w.stuck || this.all.get(w.slug) !== w) { this.line.shift(); if (!w.stuck) w.waiting--; continue; }
         if (!this.runner.up && !(await this.begin())) return;
