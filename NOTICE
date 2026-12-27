@@ -17,6 +17,11 @@ solana-sbpf, by the Solana and Anza developers. Apache License 2.0 or MIT.
 
 The changes in these three folders make a 32-bit browser give the same answer as a 64-bit server.
 
+Firedancer, by the Firedancer contributors. Apache License 2.0.
+  https://github.com/firedancer-io/firedancer
+  It is not in this repository. chain/Dockerfile downloads release v26.11.5, builds it unchanged together with
+  chain/firedancer/fork_witness.c, and puts its LICENSE and NOTICE next to the finished program
+
 chain/engine.wasm is built from chain/engine. It contains these crates, LiteSVM and the other
 Rust crates listed with their versions in chain/engine/Cargo.lock, each under its own license.
 

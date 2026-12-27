@@ -41,6 +41,8 @@ export class Engine {
     if (this.x.apps(id)) return []; const b = this.#out(), l = []; let at = 0; const hex = () => b.toString('hex', at, (at += 32)), text = () => { const n = b[at++]; return b.toString('latin1', at, (at += n)); };
     while (at < b.length) { const a = { i: l.length, id: hex(), program: hex(), card: hex(), size: b.readUInt32LE(at), vote: b.readUInt16LE(at + 4), paused: b[at + 6] === 1, block: Number(b.readBigUInt64LE(at + 7)) }; at += 15; a.name = text(); a.by = text(); l.push(a); } return l;
   }
+  /** the raw state of an app: 0 to 3 are the old ones, 16 and up the new ones. null = this chain does not have it */
+  read(id, app) { return this.x.read(id, app) ? null : this.#out(); }
   /** the raw state of the i-th new app */
   state(id, i) { if (this.x.read(id, 16 + i)) throw new Error('This chain does not have that app.'); return this.#out(); }
 }

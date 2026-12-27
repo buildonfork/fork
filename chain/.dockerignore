@@ -11,3 +11,9 @@ tools/*
 builds/*
 !builds/out
 !builds/out/**
+!firedancer
+!firedancer/**
+!apps
+apps/*
+!apps/built
+!apps/built/**

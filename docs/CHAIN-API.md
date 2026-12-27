@@ -91,6 +91,7 @@ Every rule and text: `docs/HOLDERS.md`.
 - `GET /c/:slug/makers` who is there, whose turn it is, the last 20 blocks that were thrown away and why, the 20 keys with the most blocks, and how many blocks holders and Fork made.
 - `GET /c/:slug/block/:n` one block as JSON: `{n, time, hash, parent, maker, name, actions, made}`. `maker` is '' when Fork's server made it. Works on every chain. The picture of a block is made from it.
 - `GET /c/:slug/votes` all votes with counts. Voting itself goes through `POST /c/:slug/act`; the server only takes a vote from a signed in key with the right tag.
+- `Info.engines` `{on, upTo, actions, bad?: {n, time}}`: up to which block Firedancer got the same as our engine, see FIREDANCER.md. `/live` sends the same as `engines` when it changes. A chain with `bad` answers 503 to every action.
 - `/live` also sends `turn` `{n, key, name}` and `thrown` `{n, key, name, why, time}`.
 
 ### Fuel (only on `fork`)

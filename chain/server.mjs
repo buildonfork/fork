@@ -22,6 +22,7 @@ import { Spend } from './lib/spend.mjs';
 import { X } from './lib/x.mjs';
 import { Thinker } from './lib/think.mjs';
 import { Bot } from './lib/bot.mjs';
+import { Witness } from './lib/witness.mjs';
 import { NODES as ASK, PLACES, Solana, addTx, fuelWords, gasTx, readFuel, rightBurn } from './lib/burn.mjs';
 
 const E = process.env, HERE = fileURLToPath(new URL('.', import.meta.url)), DATA = E.DATA_DIR || join(HERE, 'data'), PORT = Number(E.PORT ?? 4700), HOST = E.HOST || '127.0.0.1', PROXY = E.TRUST_PROXY === '1';
@@ -70,7 +71,15 @@ function openTweets() {
 /** after the engine fell over on a block with several new apps: only one of them in a block, until we know which one it was. slug -> when that ends */
 const doubt = new Map();
 /** every chain that is served, and what went wrong with the others */
-let engine, chains = new Map(), broken = {}, bytes = 0, ready = false, stopping = false; const lives = new Map(); let liveCount = 0;
+let engine, chains = new Map(), broken = {}, bytes = 0, ready = false, stopping = false;
+/** the second engine: Firedancer runs every action again, in a process of its own. No chain ever waits for it. Without it every block stays on "waiting". See docs/FIREDANCER.md */
+const HALT = 'Two engines got different results for an action on this chain, so it takes no new actions until a person has looked at it.', witness = openWitness();
+function openWitness() {
+  try { return new Witness({ bin: E.WITNESS_BIN || '/firedancer/fork_witness', dir: join(DATA, '.fork'), built: E.APPS_DIR || join(HERE, 'apps/built'), files, engine: () => engine, probe: JSON.parse(readFileSync(join(HERE, 'lib/witness-probe.json'), 'utf8')), go: E.WITNESS_GO, log, hear: (slug) => { const c = chains.get(slug); if (!c) return; if (witness.bad(slug)) for (const q of c.queue.splice(0)) q.fail(new Say(HALT, 503)); c.tell('engines', witness.of(slug)); } }); } catch (e) { log('THERE IS NO SECOND ENGINE:', e.message); return null; }
+}
+/** both engines have to agree before a chain takes something new */
+const halted = (c) => !!witness?.bad(c.slug);
+ const lives = new Map(); let liveCount = 0;
 
 class Chain {
   constructor(slug, files, id) {
@@ -96,20 +105,21 @@ class Chain {
   timeOf(n) { return n < this.first || n > this.height ? Date.now() : Number(this.file.raw(n - this.first).readBigInt64LE(12)); }
   /** an app with a keeper is closed to everybody else until its keeper is in. Before that its state is all zeros */
   closed(a) { if (this.kept.has(a.id) || (a.slug !== BALLOT && !this.cards.get(a.id).keeper)) return false; if (!this.state(a).some((v) => v)) return true; this.kept.add(a.id); return false; }
-  note(block) {
+  /** tried: every action that was handed in for this block, with what the engine said */
+  note(block, tried = null) {
     const b = readBlock(block), day = Math.floor(b.time / 864e5); this.hash = b.hash; this.lastTime = b.time; if (day !== this.day) { this.day = day; this.today = new Set(); }
     if (b.txs.length) { this.busy.push(b.n); this.actions += b.txs.length; let fresh = false; for (const t of b.txs) { const w = signerOf(t); if (readTx(t)?.app === 'apps') fresh = true; if (this.turns) this.learn(t, w, b); if (w === OWN) continue; this.people.add(w); this.today.add(w); } if (fresh) this.freshApps(); }
-    if (this.turns) { if (b.maker) { this.byHolders++; const l = this.made.get(b.maker); if (l) l.push(b.n); else this.made.set(b.maker, [b.n]); } this.turns.done(b); } return b;
+    if (this.turns) { if (b.maker) { this.byHolders++; const l = this.made.get(b.maker); if (l) l.push(b.n); else this.made.set(b.maker, [b.n]); } this.turns.done(b); } witness?.see(this, b, block, tried); return b;
   }
   /** names, votes and fuel */
   learn(raw, who, b) { const t = readTx(raw); if (t?.app === 'names' && !this.names.has(who)) this.names.set(who, t.data.subarray(1).toString('latin1')); if (t?.app === 'vote') this.votes.note(raw, b.n, b.time); if (t?.app === 'fuel') this.fuel(readFuel(t.data), b.n); }
   fuel(f, n) { if (f?.mint) this.gas = f; else if (f) { this.burns.set(f.sig, { n, key: f.key, amount: f.amount }); this.burned.set(f.key, (this.burned.get(f.key) ?? 0n) + f.amount); this.total += f.amount; } }
   /** the number of Fork's own next action: always higher than the last one */
   number() { const now = BigInt(Date.now()) * 1000n; return (this.last = now > this.last ? now : this.last + 1n); }
-  own(tx) { return new Promise((done, fail) => { this.queue.push({ tx, from: OWN, done, fail }); this.wake(); this.hurry(); }); }
+  own(tx) { if (halted(this)) return Promise.reject(new Say(HALT, 503)); return new Promise((done, fail) => { this.queue.push({ tx, from: OWN, done, fail }); this.wake(); this.hurry(); }); }
   /** actions of Fork's key that belong together, before everything that waits, in a block that Fork's server makes. Answers the numbers of their blocks. missed: hears when a later one was refused */
   together(txs, missed = () => {}) {
-    if (chains.get(this.slug) !== this || stopping || !ready) return Promise.reject(new Say('The server is starting again. Try once more in a moment.', 503));
+    if (chains.get(this.slug) !== this || stopping || !ready) return Promise.reject(new Say('The server is starting again. Try once more in a moment.', 503)); if (halted(this)) return Promise.reject(new Say(HALT, 503));
     const l = txs.map((tx) => { let q; const p = new Promise((done, fail) => { q = { tx, from: OWN, done, fail, alone: true }; }); return { q, p }; }); this.queue.unshift(...l.map((x) => x.q)); this.wake(); this.hurry();
     return Promise.all(l.map((x, i) => (i ? x.p.catch((e) => { missed(e); return 0; }) : x.p)));
   }
@@ -122,7 +132,7 @@ class Chain {
   }
   info() {
     const s = this.s, today = this.day === Math.floor(Date.now() / 864e5) ? this.today.size : 0;
-    return { slug: this.slug, name: s.name, ticker: s.ticker, message: s.message, by: s.by, born: s.born, blockTime: s.blockTime, free: s.free, apps: s.apps, colors: s.colors, parent: s.parent, id: tag(this.chainId), settings: this.settings, height: this.height, hash: this.hash, lastTime: this.lastTime, status: this.awake ? 'live' : 'asleep', people: this.people.size, today, actions: this.actions, about: this.page.about, pic: this.page.pic, links: this.page.links, coin: this.page.coin ?? null, ...(pairs.under(this.slug) && { coins: pairs.under(this.slug) }), ...(this.added.length && { added: this.added }), ...(splits && { split: splits.tag(this) }), ...(tweets && this.added.length && tweets.of(this) && { tweet: tweets.of(this) }), ...(this.turns && { holders: true, mint: MINT, min: MIN, madeBy: { holders: this.byHolders, fork: this.file.at.length - this.byHolders }, online: this.turns.size }), ...(this.fuels && { gas: this.gas && { mint: this.gas.mint, price: String(this.gas.price), decimals: PLACES, burned: String(this.total), burns: this.burns.size } }) };
+    return { slug: this.slug, name: s.name, ticker: s.ticker, message: s.message, by: s.by, born: s.born, blockTime: s.blockTime, free: s.free, apps: s.apps, colors: s.colors, parent: s.parent, id: tag(this.chainId), settings: this.settings, height: this.height, hash: this.hash, lastTime: this.lastTime, status: this.awake ? 'live' : 'asleep', people: this.people.size, today, actions: this.actions, about: this.page.about, pic: this.page.pic, links: this.page.links, coin: this.page.coin ?? null, engines: witness?.of(this.slug) ?? { on: false, upTo: 0, actions: 0 }, ...(pairs.under(this.slug) && { coins: pairs.under(this.slug) }), ...(this.added.length && { added: this.added }), ...(splits && { split: splits.tag(this) }), ...(tweets && this.added.length && tweets.of(this) && { tweet: tweets.of(this) }), ...(this.turns && { holders: true, mint: MINT, min: MIN, madeBy: { holders: this.byHolders, fork: this.file.at.length - this.byHolders }, online: this.turns.size }), ...(this.fuels && { gas: this.gas && { mint: this.gas.mint, price: String(this.gas.price), decimals: PLACES, burned: String(this.total), burns: this.burns.size } }) };
   }
   /** somebody is here */
   wake() { this.wanted = Date.now(); if (this.awake || stopping || !ready) return; this.next = Date.now(); this.plan(); }
@@ -166,7 +176,7 @@ class Chain {
   checkIn(block) { const wrong = engine.check(this.id, block); return wrong ? WRONG[wrong] ?? 'The block is wrong.' : ''; }
   /** a finished block goes into the file and out to everybody */
   keep(block, results) {
-    const mine = this.now; this.file.add(block); bytes += block.length + 4; const b = this.note(block); if (b.txs.length) this.file.sync();
+    const mine = this.now; this.file.add(block); bytes += block.length + 4; const b = this.note(block, mine.map((q, i) => ({ tx: q.tx, want: results[i]?.ok ? '' : String(results[i]?.error ?? '') }))); if (b.txs.length) this.file.sync();
     this.now = []; mine.forEach((q, i) => (results[i]?.ok ? q.done(b.n) : q.fail(new Say(plain(results[i]?.error)))));
     if (this.live.size || this.turns?.size) { const line = `event: block\ndata: ${block.toString('base64')}\n\n`; this.shout(line); for (const s of this.turns?.ring ?? []) this.turns.write(s, line); }
   }
@@ -205,14 +215,14 @@ async function load() {
   // a fork is taken off its parent at once (the parent moves on), and replayed when its turn comes
   while (work.length) {
     let slug = '?'; try {
-      const w = work.shift()(); slug = w.slug; const c = new Chain(slug, w.f, w.id), mine = kids.get(slug) ?? []; let n = c.first - 1, t = Date.now(), wrong = 0;
+      const w = work.shift()(); slug = w.slug; const c = new Chain(slug, w.f, w.id); witness?.open(c); const mine = kids.get(slug) ?? []; let n = c.first - 1, t = Date.now(), wrong = 0;
       try { for (const block of c.file.scan()) { wrong = engine.check(c.id, block); if (wrong) { broken[slug] = `block ${n + 1}: ${WRONG[wrong] ?? wrong}${wrong === 9 ? ` ${engine.missing}` : ''}`; break; } n++; c.note(block); for (const [k, f, p] of mine) if (p.block === n) { if (p.hash !== c.hash) { lost(k, `it leaves a block that ${slug} does not have`); continue; } const id = engine.fork(c.id, f.settings); work.push(() => ({ slug: k, f, id })); f.taken = true; } if (Date.now() - t > 25) { await wait(); t = Date.now(); } } } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; broken[slug] = e.message; }
       if (broken[slug]) { log('not served:', slug, broken[slug]); engine.drop(c.id); c.file.close(); } else chains.set(slug, c);
       for (const [k, f] of mine) if (!f.taken && !broken[k]) lost(k, `the block it leaves from is not in ${slug}`);
     } catch (e) { if (e instanceof WebAssembly.RuntimeError) { for (const x of chains.values()) x.file.close(); parked.add(slug); log('parked', slug, e.message); return load(); } broken[slug] = e.message; log('not served:', slug, e.message); }
   }
   for (const [p, list] of kids) if (!chains.has(p) && !broken[p]) for (const [k] of list) broken[k] ??= `its parent ${p} is gone`;
-  bytes = sum((c) => c.file.size); ready = true; try { builds?.tick(); } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; log('builds', e); } market?.start(); tweets?.adopt(); bot?.start(); log(`ready: ${chains.size} chains, ${sum((c) => c.file.at.length)} blocks checked again in ${Date.now() - t0} ms`);
+  bytes = sum((c) => c.file.size); witness?.ready(); ready = true; try { builds?.tick(); } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; log('builds', e); } market?.start(); tweets?.adopt(); bot?.start(); log(`ready: ${chains.size} chains, ${sum((c) => c.file.at.length)} blocks checked again in ${Date.now() - t0} ms`);
 }
 let again = null; /** chains the engine cannot do, and how often a chain made it fall over */ const parked = new Set(), falls = new Map();
 /** the engine fell over. Nothing is lost: only finished blocks are in the files */
@@ -240,7 +250,7 @@ async function createNow(o) {
   if (eng !== engine || !ready) throw new Say('The server is starting again. Try once more in a moment.', 503); coins.free(o.slug, o.coin?.mint, o.by, o.split?.id);
   try {
     const settings = settingsOf(o, Date.now(), parent), id = from ? eng.fork(spare || from.id, settings) : eng.open(settings); let files; try { files = store.create(o.slug, settings, { about: o.about, pic: o.pic, links: o.links, ...(o.coin && { coin: o.coin }), ...(o.split && { split: o.split }) }); if (o.coin) coins.chain.set(o.coin.mint, o.slug); } catch (e) { eng.drop(id); throw e; }
-    const c = new Chain(o.slug, files, id); chains.set(o.slug, c); if (o.first) return { chain: c, first: c.together(o.first(c)) }; const info = c.info(); c.wake(); return { ...info, status: 'live' };
+    const c = new Chain(o.slug, files, id); witness?.open(c); chains.set(o.slug, c); if (o.first) return { chain: c, first: c.together(o.first(c)) }; const info = c.info(); c.wake(); return { ...info, status: 'live' };
   } catch (e) { if (e instanceof WebAssembly.RuntimeError) void restart(e); throw e; } finally { if (spare && eng === engine && ready) eng.drop(spare); }
 }
 /** the state of a chain at an older block, in a spare copy: its line is done again from the very first block. far: also when that takes long, for hard forks */
@@ -275,6 +285,7 @@ async function door(c, t) {
   if (!(await holders.recheck(key))) throw new Say('This wallet does not hold enough $FORK any more.', 403); if (chains.get(c.slug) !== c) throw new Say('The server is starting again. Try once more in a moment.', 503); if (a().paused) throw new Say('This app is paused.', 403); checkBallot(t.data, holders.pass(key), c.state(a()));
 }
 async function act(c, body) {
+  if (halted(c)) throw new Say(HALT, 503);
   if (typeof body?.tx !== 'string' || body.tx.length > 600 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.tx)) throw new Say('That is not an action.');
   const tx = Buffer.from(body.tx, 'base64'), t = readTx(tx, c.programs); if (!t || t.app === 'fuel' || t.app === 'apps' || (t.app === 'vote' && !c.turns)) throw new Say('That is not an action this chain knows.'); if (!t.stamp.subarray(0, 24).equals(c.chainId.subarray(0, 24))) throw new Say('This action was signed for another chain.'); if (!signed(t)) throw new Say('The signature is not right.');
   if (t.app === 'names') { const w = t.data.subarray(1).toString('latin1'); if (rude(w) || posing(w) || w === 'you') throw new Say('This name has a word we do not allow. Pick another one.'); }
@@ -299,7 +310,7 @@ const heavy = (who, b) => { LIMITS.read.add(who, b.length >> 17); return b; };
 async function answer(req, res) {
   const u = new URL(req.url, 'http://x'), path = u.pathname, who = visitor(req), m = req.method;
   if (m === 'OPTIONS') { res.writeHead(204, { ...HEAD, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' }); return void res.end(); }
-  if (path === '/health') return send(req, res, 200, { ok: true, ready, version: VERSION, engine: codeHash, started, chains: chains.size, blocks: sum((c) => c.file.at.length), actions: sum((c) => c.actions), broken: Object.fromEntries(Object.entries(broken).filter(([k]) => !HIDE.has(k))) });
+  if (path === '/health') return send(req, res, 200, { ok: true, ready, version: VERSION, engine: codeHash, started, chains: chains.size, blocks: sum((c) => c.file.at.length), actions: sum((c) => c.actions), broken: Object.fromEntries(Object.entries(broken).filter(([k]) => !HIDE.has(k))), engines: witness?.sum() ?? { on: false } });
   if (m !== 'GET' && m !== 'POST') throw new Say('Only GET and POST work here.', 405);
   if (m === 'GET' && !LIMITS.read.hit(who)) throw new Say('That is a lot of questions. Wait a minute.', 429);
   if (path === '/engine.wasm' && m === 'GET') { const h = { etag: `"${codeHash}"`, 'cache-control': 'public, max-age=60', 'content-type': 'application/wasm', vary: 'accept-encoding' }; if ((req.headers['if-none-match'] ?? '').includes(codeHash)) { res.writeHead(304, { ...HEAD, ...h }); return void res.end(); } return /\bgzip\b/.test(req.headers['accept-encoding'] ?? '') ? send(req, res, 200, codeSmall, { ...h, 'content-encoding': 'gzip' }) : send(req, res, 200, code, h); }
@@ -405,5 +416,5 @@ function seat(req, res, c, q, who) {
 const server = createServer({ requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 65000, maxHeaderSize: 16384 }, (req, res) => { res.on('error', () => {}); answer(req, res).catch((e) => { if (!(e instanceof Say)) log('error', req.method, req.url?.slice(0, 200), e); if (res.headersSent) return res.destroy(); send(req, res, e instanceof Say ? e.code : 500, { error: e instanceof Say ? e.message : 'Something went wrong on the server.' }); }); });
 server.maxConnections = 5000; server.on('clientError', (_, s) => { if (s.writable) s.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n'); });
 server.listen(PORT, HOST, () => { log(`listening on http://${HOST}:${server.address().port}`); splits?.run(); load().then(() => { for (const c of chains.values()) if (!c.file.at.length) c.wake(); }).catch((e) => { log('cannot start', e); process.exit(1); }); });
-function bye() { if (stopping) return; stopping = true; market?.stop(); bot?.stop(); if (tweets) tweets.stopped = true; for (const c of chains.values()) c.quit('The server is starting again. Try once more in a moment.'); for (const c of chains.values()) try { c.file.sync(); } catch (e) { log('could not save', c.slug, e.message); } server.close(async () => { await Promise.all([bot?.file.done(), tweets?.spend.file.done()]); log('stopped'); process.exit(0); }); server.closeIdleConnections(); setTimeout(() => process.exit(0), 3000).unref(); }
+function bye() { if (stopping) return; stopping = true; market?.stop(); bot?.stop(); if (tweets) tweets.stopped = true; for (const c of chains.values()) c.quit('The server is starting again. Try once more in a moment.'); for (const c of chains.values()) try { c.file.sync(); } catch (e) { log('could not save', c.slug, e.message); } server.close(async () => { await Promise.all([bot?.file.done(), tweets?.spend.file.done(), witness?.stop()]); log('stopped'); process.exit(0); }); server.closeIdleConnections(); setTimeout(() => process.exit(0), 3000).unref(); }
 process.on('SIGTERM', bye); process.on('SIGINT', bye);

@@ -16,10 +16,11 @@ The coin stays on Solana. Its chain is where people do things together: take a c
 4. The server (`chain/server.mjs`) makes the blocks, keeps them on disk and hands them out.
 5. On the chain `fork`, people who hold $FORK make blocks in their browser. The server hands out the turns and checks every block.
 6. Any browser can load the same engine and run every block again from the first one (`public/line.js`, `src/lib/checker.ts`).
-7. Holders of $FORK can burn coins on Solana to pay for more actions on the chain `fork`, after the free ones of the day.
-8. The apps are Solana programs written in Rust (`chain/apps`). New ones can join the running chain `fork` through a block (`chain/builds`): people send ideas, Fork picks one, AI writes the app, Fork checks it, anybody can try it at [buildonfork.com/build](https://buildonfork.com/build), and holders vote.
-9. Fork This (`chain/lib/tweets.mjs`, `chain/lib/bot.mjs`): reply "fork this @ForkThisBot" under a post on X, or paste its link at [buildonfork.com/this](https://buildonfork.com/this), and the post gets its own chain. Block 1 carries the fingerprint of the post, not its words. An AI picks the name and the two sides, and refuses hate, private people and minors.
-10. Chain Pairs (`chain/lib/pairs.mjs`, `src/lib/pair-tx.ts`): a coin can be paired with the coin of another chain instead of SOL. All of it goes into a Raydium pool that is locked, and the new coin gets its own chain. Other coins can be launched on that one too, up to 4 levels. How it works: [docs/PAIRS.md](docs/PAIRS.md).
+7. Every action in an app is run a second time by Firedancer, another engine for the same rules, from its official open source release. If the two get different results, that chain takes no new actions. What is compared and what isn't: [docs/FIREDANCER.md](docs/FIREDANCER.md).
+8. Holders of $FORK can burn coins on Solana to pay for more actions on the chain `fork`, after the free ones of the day.
+9. The apps are Solana programs written in Rust (`chain/apps`). New ones can join the running chain `fork` through a block (`chain/builds`): people send ideas, Fork picks one, AI writes the app, Fork checks it, anybody can try it at [buildonfork.com/build](https://buildonfork.com/build), and holders vote.
+10. Fork This (`chain/lib/tweets.mjs`, `chain/lib/bot.mjs`): reply "fork this @ForkThisBot" under a post on X, or paste its link at [buildonfork.com/this](https://buildonfork.com/this), and the post gets its own chain. Block 1 carries the fingerprint of the post, not its words. An AI picks the name and the two sides, and refuses hate, private people and minors.
+11. Chain Pairs (`chain/lib/pairs.mjs`, `src/lib/pair-tx.ts`): a coin can be paired with the coin of another chain instead of SOL. All of it goes into a Raydium pool that is locked, and the new coin gets its own chain. Other coins can be launched on that one too, up to 4 levels. How it works: [docs/PAIRS.md](docs/PAIRS.md).
 
 ## Run it on your computer
 
@@ -49,7 +50,7 @@ Tests:
 ```
 npx tsc --noEmit
 npx vitest run
-cd chain && node --test server.test.mjs holders.test.mjs builds.test.mjs
+cd chain && node --test server.test.mjs holders.test.mjs builds.test.mjs witness.test.mjs
 ```
 
 A few tests in `tests/` need a local copy of Solana (surfpool) or a running test server. They are skipped without it.

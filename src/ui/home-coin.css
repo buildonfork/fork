@@ -16,7 +16,7 @@
 .road a{position:relative;display:flex;flex-direction:column;height:100%;padding:13px 14px;background:var(--surface);border-radius:2px;overflow:hidden;font-size:14px;line-height:1.4;color:var(--soft);isolation:isolate;transition:color .3s}.road :is(b,.r-by){transition:color .3s}
 .road a::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--moon);opacity:0;transition:opacity .3s}
 .road [data-new] a{color:#4A4842}.road [data-new] a::before{opacity:1}.road b{font-weight:500;font-size:20px;letter-spacing:-.03em;color:var(--ink)}.road [data-new] :is(b,.r-by){color:var(--on-ink)}.road a:hover b{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
-.r-by{color:var(--ink)}.r-by,.r-say,.r-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.r-say{margin-top:auto}
+.r-by{color:var(--ink)}.r-by,.r-say,.r-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.r-say{margin-top:auto}.r-e{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nowsay.eng{margin-top:10px}
 /* what is going on, as a sentence */
 .nowsay{margin-top:clamp(28px,3vw,46px);font-size:clamp(20px,2vw,32px);line-height:1.38;letter-spacing:-.018em;color:var(--soft);max-width:34em;text-wrap:pretty}.nowsay b{font-weight:500;color:var(--ink)}.nowsay .odo{vertical-align:baseline}
 /* the vote, in one row */
@@ -26,7 +26,7 @@
 @media(max-width:1000px){.coin-g,.teaser{grid-template-columns:minmax(0,1fr)}.moonbox{margin-inline:calc(var(--pad)*-1);aspect-ratio:auto;height:min(82vw,540px)}.moon{width:min(66%,440px)}.moon strong{font-size:clamp(46px,12vw,92px)}}
 @media(max-width:760px){.coin-t{gap:18px}.coin-t .coinbar{width:100%}.coin-t .row{width:100%;flex-wrap:nowrap}.coin-t .row .btn{flex:1;padding-inline:12px}
   .road{height:246px;--g:8px}.road li{width:100%;height:52px;top:10px;transform:translateY(calc(var(--i)*(100% + var(--g))));animation-name:roaddown}.road li:nth-child(n+5){opacity:0;pointer-events:none}
-  .road a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 14px;align-items:center;padding:0 14px}.road b{font-size:17px}.r-say{display:none}.r-t{text-align:right}}
+  .road a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 14px;align-items:center;padding:0 14px}.road b{font-size:17px}.r-say,.r-e{display:none}.r-t{text-align:right}}
 @media(prefers-reduced-motion:reduce){.road li,.glide,.road a::before,.coin .odo b,.votep .odo b{animation:none!important;transition:none!important}}
 @media(min-width:1360px){.coin .ca-l{display:inline}.coin .ca-s{display:none}}
 
