@@ -1,8 +1,8 @@
 'use client';
-import { BRAND, SLUG, X_URL } from '@/lib/brand'; 
+import { BRAND, GITHUB_URL, SLUG, X_URL } from '@/lib/brand'; 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link'; import { usePathname, useRouter } from 'next/navigation';
-import './site.css'; import './makers.css'; import { Dialog, Menu, Search, X, useMounted, useWindow, windowOpen } from './parts'; import { Logo } from './logo'; import { XLink, XLogo } from './coin'; import { stopMaking, useMaker } from '@/lib/maker'; import { opened } from '@/lib/opened'; import { allChains, app, begin, chain, cut, height, num, soon, useLive, type Template } from '@/lib/chains';
+import './site.css'; import './makers.css'; import { Dialog, Menu, Search, X, useMounted, useWindow, windowOpen } from './parts'; import { Logo } from './logo'; import { GitHubLink, GitHubLogo, XLink, XLogo } from './coin'; import { stopMaking, useMaker } from '@/lib/maker'; import { opened } from '@/lib/opened'; import { allChains, app, begin, chain, cut, height, num, soon, useLive, type Template } from '@/lib/chains';
 
 type SiteCtx = { source: boolean; setSource: (v: boolean) => void; note: (t: string) => void };
 const Ctx = createContext<SiteCtx>(null as unknown as SiteCtx); export const useSite = () => useContext(Ctx);
@@ -67,10 +67,10 @@ export function Site({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={v}>
     <a href="#main" className="sr">Skip to content</a>
     <header className="head"><div className="wrap"><Link href="/" aria-label={`${BRAND.name}, home`}><Logo /></Link><nav className="nav" aria-label="Main"><Nav on={on} /></nav>
-      <div className="right"><ShowCode /><XLink /><button className="icon find" aria-label="Search" title="⌘K" onClick={() => setOpen('find')}><Search /></button><Link href="/launch" className="btn sm go" aria-current={on('/launch')}><span>Launch</span><span className="go-w"> a coin</span></Link><button className="icon burger" aria-label="Open menu" onClick={() => setOpen('menu')}><Menu /></button></div></div></header>
+      <div className="right"><ShowCode /><XLink /><GitHubLink /><button className="icon find" aria-label="Search" title="⌘K" onClick={() => setOpen('find')}><Search /></button><Link href="/launch" className="btn sm go" aria-current={on('/launch')}><span>Launch</span><span className="go-w"> a coin</span></Link><button className="icon burger" aria-label="Open menu" onClick={() => setOpen('menu')}><Menu /></button></div></div></header>
     <div className="mainline" aria-hidden />
     <main id="main">{children}</main>
-    <footer className="foot"><div className="wrap"><p>Every chain has its own blocks and its own rules. <Stage />. Nothing on them can be sold.</p><nav aria-label="Footer"><Link href="/docs">Docs</Link><Link href="/terms">Terms</Link><Link href="/status">Status</Link>{X_URL && <a href={X_URL} target="_blank" rel="noreferrer" aria-label="Fork on X"><XLogo /></a>}</nav></div></footer>
+    <footer className="foot"><div className="wrap"><p>Every chain has its own blocks and its own rules. <Stage />. Nothing on them can be sold.</p><nav aria-label="Footer"><Link href="/docs">Docs</Link><Link href="/terms">Terms</Link><Link href="/status">Status</Link>{X_URL && <a href={X_URL} target="_blank" rel="noreferrer" aria-label="Fork on X"><XLogo /></a>}{GITHUB_URL && <a href={GITHUB_URL} target="_blank" rel="noreferrer" aria-label="The code of Fork on GitHub"><GitHubLogo /></a>}</nav></div></footer>
     {open === 'find' && <Finder onClose={close} />}
     {open === 'menu' && <MenuWindow onClose={close} onFind={() => setOpen('find')} on={on} />}
     <Making path={path} />

@@ -91,4 +91,8 @@ Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes fo
 
 More: [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md).
 
-Work of others in this repository is named in [NOTICE](NOTICE). Not affiliated with Solana, Anza or Raydium.
+## License
+
+The code is open source under the [Apache License 2.0](LICENSE). The name Fork, the logo and the banner are not part of that. Work of others in this repository is named in [NOTICE](NOTICE).
+
+Not affiliated with Solana, Anza or Raydium.

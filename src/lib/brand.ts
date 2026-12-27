@@ -13,9 +13,12 @@ export const BRAND = {
   domain: 'buildonfork.com',
   /** the X account without the @, for example "example". While it is empty, no X link is shown anywhere */
   x: 'BuildonFork',
+  /** the public code on GitHub, owner and name. While it is empty, no GitHub link is shown anywhere */
+  github: 'buildonfork/fork',
 };
 /** the first chain carries our name */
 export const SLUG = BRAND.name.toLowerCase().replace(/[^a-z0-9-]/g, '');
 /** where the chains answer. ".example" is reserved, so it can never point at somebody else */
 export const HOST = BRAND.domain || `${SLUG}.example`;
 export const X_URL = BRAND.x ? `https://x.com/${BRAND.x}` : '';
+export const GITHUB_URL = BRAND.github ? `https://github.com/${BRAND.github}` : '';
