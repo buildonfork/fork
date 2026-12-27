@@ -30,7 +30,7 @@ const ASK: [string, string][] = [
   ['Do I need to write code?', 'No. You fill in a form, and your wallet signs once.'],
   [`What happens at ${COIN.target} SOL?`, `When ${COIN.target} SOL have been collected, the coin graduates. Raydium opens a normal pool for it and burns the liquidity, so nobody can take it out. Many coins never get that far.`],
   ['How do I collect my part?', `Open your coin on Discover and press “Did you launch it?”. Your wallet takes it straight from Raydium. Use the wallet you launched with. Before graduation it is ${COIN.toLauncher}% of each trade. ${BRAND.name} never holds it for you.`],
-  ['What can I still change afterwards?', 'Nothing. The coin keeps its name, ticker and picture, and the chain keeps its settings. Nobody can ever make more coins. Look at everything once more before you sign.'],
+  ['What can I still change afterwards?', `You can’t change anything. The name, the ticker and the number of coins are fixed on Solana, and the chain keeps its settings. ${BRAND.name} could change its fee setting on Raydium, up to Raydium’s limit of 5%. Look at everything once more before you sign.`],
   ['Is my coin on my chain?', 'No. The coin stays on Solana. The chain is the place where its people play. Nothing on the chain has a price or can be sold.'],
   ['What if the page closes in between?', 'The coin may be there already, and its chain is not. This browser remembers it. Come back to this page, and it offers to start the chain. You don’t pay for the coin twice.'],
   ['Can I start only a chain?', 'Yes. It is free and needs no wallet. Everybody has a number of free actions a day, and you choose how many.'],

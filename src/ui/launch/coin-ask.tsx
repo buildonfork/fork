@@ -23,7 +23,7 @@ function Sure({ l, held, back, go }: { l: L; held: Held; back: () => void; go: (
   return <div className="lask" ref={top} tabIndex={-1}>{/* eslint-disable-next-line @next/next/no-img-element */}
     <div className="lask-id">{l.photo && <img src={l.photo} alt="Your picture" width={72} height={72} />}<div><b>{l.f.name.trim()}</b><span className="mono">${l.ticker}</span></div></div>
     <dl className="kv"><dt>Coins</dt><dd>{num(COIN.supply)}. Nobody can make more.</dd><dt>Each trade</dt><dd>costs {FEE}%: {COIN.toLauncher}% to you, {COIN.toFork}% to Fork, {COIN.toRaydium}% to Raydium</dd><dt>The launch</dt><dd>costs about {COIN.cost} SOL, paid to Solana and Raydium for the accounts. Your wallet shows the exact amount.</dd><dt>Its chain</dt><dd><span className="mono">/c/{l.slug}</span>, started by Fork’s server</dd><dt>Your wallet</dt><dd><span className="mono">{held.address.slice(0, 6)}…{held.address.slice(-6)}</span> in {held.w.name}</dd></dl>
-    <p className="lask-never">Nothing can be changed after this.</p>
+    <p className="lask-never">You can’t undo this. The name, the ticker and the number of coins can’t be changed after it. Fork could change its fee setting on Raydium, up to Raydium’s limit of 5%.</p>
     <div className="lask-do"><button type="button" className="btn" disabled={!ready} onClick={go}>Launch ${l.ticker} on Raydium</button><button type="button" className="btn alt" onClick={back}>Go back</button></div></div>;
 }
 /** the coin is there, its chain is not: the page was closed in between, or the server could not start it */
