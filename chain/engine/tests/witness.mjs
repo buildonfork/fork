@@ -1,7 +1,6 @@
 // Does Firedancer say the same as our engine? Runs on Linux, where the program of chain/Dockerfile is.
 //   node chain/engine/tests/witness.mjs <fork_witness> real <folder of live.mjs get>   every action of every public chain
 //   node chain/engine/tests/witness.mjs <fork_witness> random [blocks]                 right, wrong and senseless actions
-//   node chain/engine/tests/witness.mjs <fork_witness> nasty                           apps that were built to break an engine
 //   node chain/engine/tests/witness.mjs <fork_witness> lies                            wrong results, a crash and a restart
 //   node chain/engine/tests/witness.mjs - probe                                        writes lib/witness-probe.json
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';

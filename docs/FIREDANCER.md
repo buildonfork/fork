@@ -34,7 +34,7 @@ Firedancer starts with what an app has saved before the first block of a chain a
 27 December 2026, before this check went live:
 
 - **All 1,106 actions of apps on all 52 chains: the same.** 155,804 blocks. Also 8,100 made-up actions of the old apps, right, wrong and senseless ones, and more than 5,000 actions of 450 apps that try to break an engine.
-- **One mistake in our engine.** When an app starts, register 2 holds the address of its input. Our engine is WebAssembly, where `usize` has 32 bits, and one place in Agave's runtime puts that address through a `usize` (`instruction_data_offset as usize`). So our engine loses the upper half of it: `0x5110` instead of `0x400005110`. Firedancer has it right, and so has Solana. No app on any chain reads register 2 at the start, so nothing that happened is different. An app that did would stop its chain here. It is not corrected yet, because every browser has to get the new engine at the same moment.
+- **One mistake in our engine, corrected the same day.** When an app starts, register 2 holds the address of its input. Our engine is WebAssembly, where `usize` has 32 bits, and one place in Agave's runtime puts that address through a `usize` (`instruction_data_offset as usize`). So our engine lost the upper half of it: `0x5110` instead of `0x400005110`. Firedancer has it right, and so has Solana. No app on any chain read register 2 at the start, so nothing that happened was different: all 158,155 blocks up to then come out byte for byte the same with the corrected engine. The change is in our copy of `solana-program-runtime`, `src/serialization.rs` and `src/vm.rs`.
 
 ## In the server
 

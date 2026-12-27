@@ -60,7 +60,7 @@ A few tests in `tests/` need a local copy of Solana (surfpool) or a running test
 The SHA-256 of `chain/engine.wasm` in this repository is
 
 ```
-8438924abd7c5962667d7f581dd3bd20d56309eb6a3157aec6ff64af773844f5
+dc779cd8afc1ff100687af78ac88faec350bbac19e541a6ba0924eefa08c19a2
 ```
 
 Check it with `shasum -a 256 chain/engine.wasm`. The live server names its own at https://chain.buildonfork.com/health, under `engine`.

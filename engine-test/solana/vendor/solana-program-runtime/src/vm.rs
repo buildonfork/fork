@@ -310,7 +310,7 @@ pub fn execute<'a, 'b: 'a>(
         let prev_nested_exec_time = vm.context().total_nested_exec_time;
 
         vm.registers[1] = ebpf::MM_INPUT_START;
-        vm.registers[2] = instruction_data_offset as u64;
+        vm.registers[2] = instruction_data_offset;
         let mut call_frames =
             MEMORY_POOL.with_borrow_mut(|memory_pool| memory_pool.get_call_frames());
         let (compute_units_consumed, result) =
@@ -493,3 +493,4 @@ pub fn execute<'a, 'b: 'a>(
 
     execute_or_deserialize_result
 }
+// This file was changed by Fork, so that a 32-bit browser gives the same answer as a 64-bit server.

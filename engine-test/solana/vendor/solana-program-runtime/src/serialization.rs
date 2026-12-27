@@ -246,7 +246,7 @@ pub fn serialize_parameters(
         AlignedMemory<HOST_ALIGN>,
         Vec<MemoryRegion>,
         Vec<SerializedAccountMetadata>,
-        usize,
+        u64,
     ),
     InstructionError,
 > {
@@ -344,7 +344,7 @@ fn serialize_parameters_for_abiv0(
         AlignedMemory<HOST_ALIGN>,
         Vec<MemoryRegion>,
         Vec<SerializedAccountMetadata>,
-        usize,
+        u64,
     ),
     InstructionError,
 > {
@@ -422,7 +422,8 @@ fn serialize_parameters_for_abiv0(
         mem,
         regions,
         accounts_metadata,
-        instruction_data_offset as usize,
+        // FORK: u64, not usize. This address starts at 16 GB and lost its upper half on 32-bit browsers.
+        instruction_data_offset,
     ))
 }
 
@@ -499,7 +500,7 @@ fn serialize_parameters_for_abiv1(
         AlignedMemory<HOST_ALIGN>,
         Vec<MemoryRegion>,
         Vec<SerializedAccountMetadata>,
-        usize,
+        u64,
     ),
     InstructionError,
 > {
@@ -605,7 +606,8 @@ fn serialize_parameters_for_abiv1(
         mem,
         regions,
         accounts_metadata,
-        instruction_data_offset as usize,
+        // FORK: u64, not usize. This address starts at 16 GB and lost its upper half on 32-bit browsers.
+        instruction_data_offset,
     ))
 }
 
