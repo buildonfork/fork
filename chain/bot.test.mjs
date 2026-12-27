@@ -85,7 +85,7 @@ test('the check for the owner: says what works, what to fix, never a key, and co
   // twice in a row costs once, and nothing is made or answered
   const n = w.f.calls.length; assert.equal(await c.look(), a); assert.equal(w.f.calls.length, n); assert.equal(w.f.replies.length, 0); assert.equal(w.made.length, 0);
   // nothing is set
-  const off = await world({ on: false }), b = await own(off)({ ...SET, X_BOT: '', ANTHROPIC_API_KEY: undefined }).look(); assert.match(b, /Not in Railway yet: X_BOT, ANTHROPIC_API_KEY\./); assert.match(b, /not connected to X/); assert.match(b, /2 things to fix\.$/);
+  const off = await world({ on: false }), b = await own(off)({ ...SET, X_BOT: '', ANTHROPIC_API_KEY: undefined }).look(); assert.match(b, /Not set yet: X_BOT, ANTHROPIC_API_KEY\./); assert.match(b, /not connected to X/); assert.match(b, /2 things to fix\.$/);
   // no credits on X, a wrong key for Claude
   const bad = await world(), look = own(bad); bad.f.fail('tags', 402); bad.f.fail('tweet', 402); bad.f.fail('ai', 401, 2); const d = await look(SET, true).look(); assert.match(d, /can't read who tags it \(402\)/); assert.match(d, /can't read pictures/); assert.match(d, /Claude does not answer/); assert.match(d, /open for everybody/); assert.ok(![a, b, d].join().includes('hush'));
 });

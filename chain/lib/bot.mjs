@@ -1,4 +1,4 @@
-// The bot on X: somebody writes "fork this" under a post, and it answers with the link of the chain. One answer for one tag, never two. See docs/FORK-THIS.md
+// The bot on X: somebody writes "fork this" under a post, and it answers with the link of the chain. One answer for one tag, never two.
 import { mkdirSync, readFileSync } from 'node:fs'; import { join } from 'node:path';
 import { Later } from './store.mjs'; import { idAt, isId } from './x.mjs';
 const EVERY = 10e3, START = 600e3, OLD = 36e5, AT_ONCE = 8, KEEP = 5000, DAY = 864e5, AGAIN = [1, 4, 12];
