@@ -1,0 +1,22 @@
+/* the picture of a block, and the page around it */
+.bc{display:block;width:100%;height:auto;border-radius:2px;background:var(--dark)}
+.bcbox{aspect-ratio:1200/630;border-radius:2px;overflow:hidden;background:var(--dark);box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(0,0,0,.34)}
+.bchead{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,4.4fr);gap:28px clamp(26px,3.4vw,54px);align-items:center;margin-bottom:clamp(44px,5vw,76px)}
+.bchead h1{font-size:clamp(34px,3.5vw,54px);line-height:1.02;letter-spacing:-.04em;overflow-wrap:anywhere}.bchead .lead{margin:16px 0 20px;font-size:17px;line-height:1.5}.bchead .kv{grid-template-columns:104px 1fr;font-size:15px}
+.bchead .kv dd.sig{display:flex;gap:8px;align-items:flex-start}.bchead .kv dd.sig svg{flex:none;margin-top:2px}.bchead .btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.bcnav{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;margin-bottom:20px}.bcnav .crumb{margin:0}
+.bcshare img{display:block;width:100%;height:auto}
+@media(max-width:560px){.shb.bcbtns>.btn:nth-child(n){grid-column:auto}.shb.bcbtns>.btn:first-child:nth-last-child(3){grid-column:1/-1}}
+@media(max-width:1100px){.bchead{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.bcbox{margin-inline:calc(var(--pad,16px)*-.4)}.bchead .btns .btn{flex:1 1 140px}}
+@media(prefers-reduced-motion:no-preference){
+.bcbox[data-draw] .l{animation:bcup .9s cubic-bezier(.2,.7,.2,1) calc(var(--i)*75ms) both}
+.bcbox[data-draw] .moon{animation:bcmoon 1.5s cubic-bezier(.2,.7,.2,1) .1s both}
+.bcbox[data-draw] .road{animation:bcfade .5s linear .75s both}
+.bcbox[data-draw] .r{animation:bcroad .7s cubic-bezier(.2,.7,.2,1) calc(.8s + var(--i)*50ms) both}
+.bcbox[data-draw] .say{animation:bcfade .5s linear .1s both}
+}
+@keyframes bcup{from{opacity:0;transform:translateY(34px)}}
+@keyframes bcmoon{from{opacity:0;transform:translateY(120px)}}
+@keyframes bcroad{from{opacity:0;transform:translateY(26px)}}
+@keyframes bcfade{from{opacity:0}}

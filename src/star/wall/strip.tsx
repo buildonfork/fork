@@ -1,0 +1,18 @@
+'use client';
+import { useEffect, useRef, type PointerEvent as PE, type RefObject } from 'react'; import { num } from '@/lib/chains'; import { lum, type Art, type Pal } from '../art'; import { columns, fullOf, type Paint } from './logic';
+/** The whole history as a ribbon: every column is a piece of time, in the colors that were used then. Your own paints have a bright mark below. Pull anywhere on it. */
+export function Strip({ ps, a, z, art, pal, mine, live, knob, onSeek, value }: { ps: Paint[]; /** first and newest block */ a: number; z: number; art: Art; pal: Pal; mine: string; live: boolean; /** gets --p from 0 to 1 */ knob: RefObject<HTMLDivElement | null>; onSeek: (b: number, end: boolean) => void; value: number }) {
+  const box = useRef<HTMLDivElement>(null), c = useRef<HTMLCanvasElement>(null), pull = useRef(false);
+  const draw = () => {
+    const e = box.current, q = c.current; if (!e || !q) return; const w = e.clientWidth, h = e.clientHeight, d = Math.min(3, devicePixelRatio || 1); if (w < 4) return; if (q.width !== Math.round(w * d) || q.height !== Math.round(h * d)) { q.width = Math.round(w * d); q.height = Math.round(h * d); } const g = q.getContext('2d')!; g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); const at = (v: number) => Math.round(v * d) / d;
+    const n = Math.min(Math.floor(w / 4), 24 * 2 ** Math.max(0, Math.floor(Math.log2(Math.max(1, ps.length / 100))))), cs = columns(ps, a, z, n, art.colors.length), top = fullOf(cs), H = h - 5, order = art.colors.map((v, i) => [lum(v), i]).sort((p, r) => p[0] - r[0]).map((v) => v[1]);
+    g.fillStyle = pal.base; g.fillRect(0, 0, w, H); cs.forEach((q, i) => { let y = H; const x0 = at((i * w) / n), x1 = at(((i + 1) * w) / n) - 1 / d; for (const k of order) { if (!q.by[k]) continue; const t = (q.by[k] / Math.max(top, q.sum)) * (H - 3), y1 = at(y - t); g.fillStyle = art.colors[k]; g.fillRect(x0, y1, x1 - x0, y - y1); y = y1; } });
+    g.fillStyle = '#F6F1E3'; for (const p of ps) if (p.from === mine) g.fillRect(at(((p.n - a) / Math.max(1, z - a)) * w) - 1, H + 2, 2, 3);
+  }; const f = useRef(draw); f.current = draw;
+  useEffect(() => { f.current(); }, [ps, a, z, art, pal, mine]); useEffect(() => { const r = new ResizeObserver(() => f.current()); r.observe(box.current!); return () => r.disconnect(); }, []);
+  const seek = (e: PE) => { const r = box.current!.getBoundingClientRect(), t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); onSeek(t > 0.996 ? z : a + t * (z - a), false); };
+  return <div ref={box} className="wall-strip" data-live={live || undefined} role="slider" tabIndex={0} aria-label="The story of the wall, block by block" aria-valuemin={a} aria-valuemax={z} aria-valuenow={Math.floor(value)} aria-valuetext={live ? `Now, block ${num(z)}` : `Block ${num(Math.floor(value))}`}
+    onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); pull.current = true; seek(e); }} onPointerMove={(e) => { if (pull.current) seek(e); }} onPointerUp={() => { pull.current = false; }} onPointerCancel={() => { pull.current = false; }}
+    onKeyDown={(e) => { const w = Math.max(1, Math.round((z - a) / 20)), s = ({ ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -w, PageUp: w } as Record<string, number>)[e.key]; if (s) { e.preventDefault(); onSeek(Math.max(a, Math.min(z, Math.floor(value) + s * (e.shiftKey ? 10 : 1))), true); } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); onSeek(e.key === 'Home' ? a : z, true); } }}>
+    <canvas ref={c} aria-hidden />{!ps.length && <p>The story starts with the first tile.</p>}<div ref={knob} className="wall-knob" aria-hidden hidden={!ps.length}><i /><b /></div></div>;
+}

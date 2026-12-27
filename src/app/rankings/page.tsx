@@ -1,0 +1,1 @@
+import type { Metadata } from 'next'; import { RankingsPage } from '@/ui/lists'; export const metadata: Metadata = { title: 'Rankings', description: 'The chains people use most today.' }; export default function Page() { return <RankingsPage />; }

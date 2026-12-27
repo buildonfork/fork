@@ -1,0 +1,22 @@
+'use client';
+import { useEffect, useRef, useState, type ReactNode } from 'react'; import { Warn, X } from '../parts'; import { SIDE, artCanvas, type Art } from '@/star/art'; import { StarPicture } from '@/star/picture'; import { chain, type Star } from '@/lib/chains'; import { SLUG } from '@/lib/brand'; import type { Fields, L } from './state';
+
+export const Oops = ({ t }: { t?: string | null }) => (t ? <p className="ferr" role="alert"><Warn />{t}</p> : null);
+/** a mistake is shown when the person stops typing, not at the first letter */
+function useCalmError(v: string, e: string | undefined, now: boolean) { const [ok, set] = useState(''); useEffect(() => { const t = setTimeout(() => set(v), 450); return () => clearTimeout(t); }, [v]); return now || ok === v ? e : undefined; }
+type Text = Exclude<keyof Fields, 'speed'>;
+export function Input({ l, k, label, ph, max, help, mono, big, fix, tried, missing, shown, mode, whole }: { /** a value that is replaced as a whole when somebody clicks into it */ whole?: string; l: L; k: Text; label: string; ph?: string; max: number; help?: ReactNode; mono?: boolean; big?: boolean; fix?: (v: string) => string; /** the person tried to go on: show everything that is missing */ tried?: boolean; missing?: string; /** what stands there until somebody types their own */ shown?: string; mode?: 'numeric' }) {
+  const v = shown ?? l.f[k], e = useCalmError(v, l.err(k), !!tried) ?? (tried && !v.trim() ? missing : undefined);
+  return <div className="lf"><label className="label" htmlFor={'f-' + k}>{label}</label>{v.length > max * 0.6 && max > 20 && <span className="lcount mono" aria-hidden>{v.length}/{max}</span>}<input id={'f-' + k} className={'field' + (mono ? ' mono' : '') + (big ? ' lbig' : '')} maxLength={max} inputMode={mode} enterKeyHint="next" placeholder={ph} value={v} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={!!e} aria-describedby={`h-${k}`} onFocus={(q) => { if (whole && v === whole) q.target.select(); }} onChange={(q) => l.set(k, fix ? fix(q.target.value) : q.target.value)} /><div className="lhelp" id={`h-${k}`}>{e ? <Oops t={e} /> : help ? <p className="help">{help}</p> : null}</div></div>;
+}
+/** the picture: drop it anywhere on the page, paste it, or pick a file */
+export function Picture({ l, over, tried }: { l: L; over: boolean; tried: boolean }) {
+  const coin = l.way === 'coin', has = coin ? !!l.photo : !!l.pic, bad = l.picNo || l.err('pic') || (coin && tried && !has ? 'Add a picture first.' : '');
+  return <div className="lf ltile"><span className="label" id="pic-l">Picture</span><div className="ldrop" data-over={over || undefined} data-has={has || undefined}><label><input id="f-pic" type="file" className="sr" aria-labelledby="pic-l pic-t" aria-describedby="h-pic" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => { const q = e.target.files?.[0]; e.target.value = ''; if (q) void l.take(q); }} />{has ? (coin ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={l.photo} alt="" /> : <Mini art={l.art} />) : <svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><path d="M1.5 1.5h31v31h-31zM17 10.5v13M10.5 17h13" /></svg>}<span id="pic-t" className={has ? 'sr' : ''}>{has ? 'Choose another picture' : over ? 'Let go of it' : <><b>Add</b><small className="fine">or drop it</small></>}</span></label>{has && <button type="button" className="icon" aria-label="Remove the picture" title="Remove" onClick={l.drop}><X /></button>}</div><div className="lhelp" id="h-pic">{has && l.recrop && <button type="button" className="link" onClick={l.recrop}>Crop</button>}<Oops t={bad} /></div></div>;
+}
+function Mini({ art }: { art: Art }) { const c = useRef<HTMLCanvasElement>(null); useEffect(() => { c.current?.getContext('2d')?.drawImage(artCanvas(art), 0, 0); }, [art]); return <canvas ref={c} width={SIDE} height={SIDE} aria-hidden />; }
+/** an app in the colors of a picture */
+export function AppShot({ t, art }: { t: Star; art: Art }) {
+  const c = useRef<HTMLCanvasElement>(null), x = chain(SLUG); useEffect(() => { c.current?.getContext('2d')?.drawImage(artCanvas(art), 0, 0); }, [art, t]);
+  return t === 'wall' || !x ? <div className="spic star-win" aria-hidden><canvas ref={c} width={SIDE} height={SIDE} className="lpix" /></div> : <StarPicture x={x} t={t} still look={art} />;
+}

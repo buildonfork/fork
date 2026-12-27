@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tug of war</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--dark);color:var(--ink);font:400 15px/1.35 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--moon);outline-offset:3px;border-radius:2px}
+b{font:400 13px/1.35 var(--mono);font-stretch:75%;word-spacing:-.3em}
+#app{position:relative;display:grid;grid-template-rows:auto 1fr auto auto auto;min-height:max(100%,540px);padding:16px 16px 12px}
+#head{position:relative;z-index:1}
+h1{font-size:30px;line-height:1.05;font-weight:580;font-stretch:118%;letter-spacing:-.028em}
+#sub{color:var(--soft);margin-top:5px;min-height:20px}
+#scene{position:relative;min-height:176px;margin:0 -16px}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#score{display:grid;grid-template-columns:1fr 1fr;padding:0 0 11px}
+.side:last-child{text-align:right}
+.side h2{font-size:15px;font-weight:560;font-stretch:108%;line-height:1.3}
+.side h2 i{font-style:normal;background:var(--moon);color:var(--on-ink);padding:0 5px;border-radius:1px;font-size:13px;margin:0 6px}
+.side .m{font:500 21px/1.2 var(--mono);font-stretch:75%;letter-spacing:-.03em;word-spacing:-.3em}
+.side p{color:var(--soft);font-size:13px}
+#pull{display:grid;gap:8px}
+#keys{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.key{height:58px;padding:0 18px;border-radius:2px;background:var(--ink);color:var(--on-ink);font-weight:580;font-size:18px;font-stretch:108%;letter-spacing:-.01em;display:flex;align-items:center;justify-content:center;gap:10px;transition:transform .09s,background-color .2s;user-select:none;-webkit-user-select:none}
+.key b{font-size:15px}
+.key b:empty{display:none}
+.key.one{justify-content:space-between}
+.key.night{background:var(--dark);color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.key:active{transform:translateY(2px)}
+.key[aria-disabled=true]{cursor:default}
+.key.off{background:var(--surface);color:var(--soft);box-shadow:inset 0 0 0 1px var(--line)}
+.key.wait{background:var(--moon);color:var(--on-ink)}
+#arm{display:flex;align-items:center;gap:12px;min-height:36px;font-size:13px;color:var(--soft)}
+#arm svg{flex:none;width:96px;height:14px}
+#arm.say{color:var(--ink)}#arm.say svg{display:none}
+.box h3{font-size:13px;font-weight:400;color:var(--soft)}
+#tabs{display:flex;gap:18px;border-top:1px solid var(--line);margin-top:2px}
+#tabs button{font-size:13px;color:var(--soft);height:34px;border-top:1px solid transparent;margin-top:-1px}
+#tabs button[aria-selected=true]{color:var(--ink);border-color:var(--ink)}
+#more{height:76px}
+#best li{list-style:none;display:flex;gap:10px;justify-content:space-between;height:25px;align-items:center;font-size:14px}
+#best li>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#best li em{font-style:normal;color:var(--soft);margin-left:8px;font-size:13px}
+#best u{text-decoration:none}
+#best .me u{background:var(--moon);color:var(--on-ink);padding:0 5px;border-radius:1px}
+#best p,#days p{color:var(--soft);font-size:13px}
+#days svg{width:100%;height:46px;display:block;overflow:visible}
+#days p{margin-top:8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:759px){[data-tab=best] #days,[data-tab=days] #best,.box h3{display:none}}
+@media (min-width:760px){
+ #app{grid-template:auto 1fr auto/minmax(0,1fr) minmax(320px,372px) minmax(0,1fr);column-gap:48px;padding:26px 32px 22px}
+ #head{grid-area:1/1/2/4;display:flex;justify-content:space-between;align-items:baseline}
+ h1{font-size:44px;letter-spacing:-.034em}#sub{font-size:17px;text-align:right}
+ #scene{grid-area:1/1/3/4;margin:-26px -32px 0;min-height:0}
+ #score{grid-area:2/1/3/4;align-self:end;padding-bottom:18px;position:relative;pointer-events:none}
+ .side h2{font-size:17px}.side .m{font-size:28px}
+ #pull{grid-area:3/2/4/3;border-top:1px solid var(--line);padding-top:18px;align-content:start}
+ .key{height:68px;font-size:20px;padding:0 22px}.key b{font-size:17px}
+ #low,#more{display:contents}#tabs{display:none}
+ .box{border-top:1px solid var(--line);padding-top:14px;height:148px}
+ #best{grid-area:3/1/4/2}#days{grid-area:3/3/4/4}
+ .box h3{margin-bottom:6px}#days svg{height:66px}
+}
+</style>
+<div id="app" data-tab="best">
+ <header id="head"><h1 id="h"></h1><p id="sub"></p></header>
+ <div id="scene"><canvas id="c" role="img" aria-label="A rope between Moon and Night"></canvas></div>
+ <section id="score" aria-label="Teams">
+  <div class="side"><h2>Moon</h2><div class="m"></div><p></p></div>
+  <div class="side"><h2>Night</h2><div class="m"></div><p></p></div>
+ </section>
+ <section id="pull" aria-label="Pull"><div id="keys"></div><div id="arm"><svg viewBox="0 0 96 14" aria-hidden="true"><path id="all" stroke="var(--line)"/><path id="lit" stroke="var(--ink)"/></svg><span id="hint"></span></div></section>
+ <div id="low">
+  <div id="tabs" role="tablist"><button role="tab" data-to="best">Who pulled most today</button><button role="tab" data-to="days">Last 30 days</button></div>
+  <div id="more"><section id="best" class="box"><h3>Who pulled most today</h3><ol></ol></section><section id="days" class="box"><h3>Last 30 days</h3><svg preserveAspectRatio="none" aria-hidden="true"></svg><p></p></section></div>
+ </div>
+ <p id="live" class="sr" aria-live="polite"></p>
+</div>
+<script>
+'use strict';
+const $ = (q) => document.querySelector(q), TEAM = ['Moon', 'Night'], DAY = 86400, FULL = 43200;
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let s = null, got = 0, waiting = null, note = null, last = '';
+
+// ---- what the state says (the same bytes as in the program)
+const hex = (b) => Array.from(b, (n) => n.toString(16).padStart(2, '0')).join('');
+function read(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), u = (at) => v.getUint32(at, true), two = (at) => [u(at), u(at + 4)];
+  const m = { day: u(0), people: two(8), pulls: two(16), cm: two(24), rows: [], days: [] }, closed = u(4);
+  for (let i = 0, n = Math.min(1024, m.people[0] + m.people[1]); i < n; i++) { const p = 1728 + i * 48; m.rows.push({ key: hex(bytes.subarray(p, p + 32)), cm: u(p + 32), at: u(p + 40), strength: v.getUint16(p + 44, true), team: bytes[p + 46] }); }
+  for (let i = Math.max(0, closed - 30); i < closed; i++) { const p = 48 + (i % 30) * 56; m.days.push({ day: u(p), cm: two(p + 12) }); }
+  return m;
+}
+const now = () => { const t = s.time + performance.now() - got; return (s.test ? t : Math.max(t, Date.now())) / 1000; };
+/** the match of right now: when the day is over and nobody pulled yet, the old one is already history */
+function match() {
+  const m = s.m, today = Math.floor(now() / DAY), none = [0, 0];
+  if (m.day >= today) return m;
+  return { day: today, people: none, pulls: none, cm: none, rows: [], days: m.rows.length ? [...m.days, { day: m.day, cm: m.cm }].slice(-30) : m.days };
+}
+const mine = (m) => m.rows.find((r) => r.key === fork.YOU);
+const name = (key) => key === fork.YOU ? s.you || 'you' : s.names[key] || 'wallet ' + key.slice(0, 4);
+const far = (cm) => { const n = cm < 100000 ? 2 : 0; return cm < 100 ? cm + ' cm' : (cm / 100).toLocaleString('en', { minimumFractionDigits: n, maximumFractionDigits: n }) + ' m'; };
+const many = (n, one, more) => n.toLocaleString('en') + ' ' + (n === 1 ? one : more);
+const time = (sec) => { const min = Math.max(1, Math.ceil(sec / 60)), h = Math.floor(min / 60); return h ? h + ' h' + (min % 60 ? ' ' + min % 60 + ' min' : '') : min + ' min'; };
+const second = () => Math.floor(now()) % DAY;
+const strength = (me) => me ? Math.min(FULL, me.strength + Math.max(0, second() - me.at)) : FULL;
+const cmNow = (me) => Math.max(1, Math.floor(strength(me) / 432)) * (second() >= 82800 ? 2 : 1);
+/** a new person cannot join this team right now */
+const shut = (m, t) => m.rows.length >= 1024 || m.people[t] >= m.people[1 - t] + 3;
+
+// ---- words and buttons
+const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+function words() {
+  const m = match(), me = mine(m), lead = m.cm[0] - m.cm[1], left = time(DAY - second()) + ' left', was = m.days.at(-1);
+  let h, sub;
+  if (m.rows.length) { h = lead ? TEAM[lead > 0 ? 0 : 1] + ' is winning' : 'Nobody is ahead'; sub = (lead ? 'by ' + far(Math.abs(lead)) + ', ' : '') + left + (second() >= 82800 ? '. Pulls count double' : ''); }
+  else if (was) { const d = was.cm[0] - was.cm[1]; h = 'A new match'; const when = was.day === m.day - 1 ? 'yesterday' : 'the last one'; sub = d ? TEAM[d > 0 ? 0 : 1] + ' won ' + when + ' by ' + far(Math.abs(d)) : 'Nobody won ' + when + ', it was a draw'; }
+  else { h = 'Two teams, one rope'; sub = 'Nobody pulled yet. Be the first.'; }
+  put($('#h'), h); put($('#sub'), sub);
+  document.querySelectorAll('.side').forEach((el, i) => {
+    const you = me?.team === i, h2 = el.firstElementChild;
+    if (!!h2.querySelector('i') !== you) { h2.textContent = TEAM[i]; if (you) { const t = document.createElement('i'); t.textContent = 'you'; if (i) h2.prepend(t); else h2.append(t); } }
+    put(el.children[1], far(m.cm[i])); put(el.children[2], many(m.people[i], 'person', 'people') + ', ' + many(m.pulls[i], 'pull', 'pulls'));
+  });
+  buttons(m, me); arm(m, me); table(m, me); days(m);
+  $('#c').setAttribute('aria-label', 'A rope between Moon and Night. ' + h + ' ' + sub);
+  if (last && last !== h) put($('#live'), h + ' ' + sub);
+  last = h;
+}
+function buttons(m, me) {
+  const box = $('#keys'), list = me ? [me.team] : [0, 1], kind = list.join();
+  if (box.dataset.kind !== kind) {
+    const had = box.contains(document.activeElement); box.dataset.kind = kind;
+    box.replaceChildren(...list.map((t) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.team = t; b.append(document.createElement('span'), document.createElement('b')); b.onclick = () => pull(t); return b; }));
+    if (had) box.firstElementChild.focus();
+  }
+  for (const b of box.children) {
+    const t = +b.dataset.team, off = !me && shut(m, t), wait = waiting?.team === t;
+    b.className = 'key' + (me ? ' one' : t ? ' night' : '') + (off ? ' off' : '') + (wait ? ' wait' : ''); b.setAttribute('aria-disabled', !!(off || waiting));
+    put(b.firstChild, wait ? 'On its way' : (me || innerWidth >= 360 ? 'Pull for ' : '') + TEAM[t]); put(b.lastChild, me ? far(wait ? waiting.cm : cmNow(me)) : '');
+  }
+}
+function arm(m, me) {
+  const ahead = m.people[0] - m.people[1], part = strength(me) / FULL; let text, say = true;
+  if (note) text = note;
+  else if (!me && m.rows.length >= 1024) text = 'All 1,024 places of today are taken. A new match starts at midnight UTC.';
+  else if (s.left === 0) text = 'Free actions used up. One more pull takes fuel.';
+  else if (!me && Math.abs(ahead) >= 3) text = TEAM[ahead > 0 ? 0 : 1] + ' has 3 people more, so new people pull for ' + TEAM[ahead > 0 ? 1 : 0] + '.';
+  else if (!me) text = 'Your first pull picks your team for today.';
+  else { say = false; text = part > .995 ? 'Your arms are rested.' : 'Pulling tires you. Fresh in ' + time(FULL - strength(me)) + '.'; }
+  $('#arm').className = say ? 'say' : ''; put($('#hint'), text);
+  let all = '', lit = ''; for (let i = 0; i < 32; i++) { const d = `M${i * 3 + 1.5} 0v14`; if (i < Math.max(1, Math.round(part * 32))) lit += d; else all += d; }
+  $('#all').setAttribute('d', all); $('#lit').setAttribute('d', lit);
+}
+function table(m, me) {
+  const n = innerWidth >= 760 ? 4 : 3, by = m.rows.map((r, i) => [r, i]).sort((a, b) => b[0].cm - a[0].cm || a[1] - b[1]).map((x) => x[0]), at = me ? by.indexOf(me) : -1, show = by.slice(0, n).map((r, i) => [r, i]);
+  if (at >= n) show[n - 1] = [me, at];
+  const ol = $('#best ol'), key = JSON.stringify(show.map(([r, i]) => [name(r.key), r.cm, r.team, i]));
+  if (ol.dataset.key === key) return;
+  ol.dataset.key = key; const el = (t, text) => { const e = document.createElement(t); if (text) e.textContent = text; return e; };
+  if (!show.length) return ol.replaceChildren(el('p', 'Nobody yet. The first place is free.'));
+  ol.replaceChildren(...show.map(([r, i]) => { const li = el('li'), a = el('span'); if (r.key === fork.YOU) li.className = 'me'; a.append(i + 1 + '\u2002', el('u', name(r.key)), el('em', TEAM[r.team])); li.append(a, el('b', far(r.cm))); return li; }));
+}
+function days(m) {
+  const svg = $('#days svg'), key = m.day + ':' + m.days.map((d) => d.day).join(); if (svg.dataset.key === key) return;
+  svg.dataset.key = key; svg.setAttribute('viewBox', '0 0 300 60');
+  const lead = (d) => d.cm[0] - d.cm[1], most = Math.max(100, ...m.days.map((d) => Math.abs(lead(d)))), won = [0, 0]; let dots = '', up = '', down = '';
+  for (let i = 0; i < 30; i++) {
+    const d = m.days[i - 30 + m.days.length], l = d ? lead(d) : 0, h = 4 + 24 * Math.sqrt(Math.abs(l) / most);
+    if (!l) dots += `M${i * 10 + 5} 28v4`; else won[l > 0 ? 0 : 1]++;
+    if (l > 0) for (const k of [2.2, 4.1, 6, 7.9]) up += `M${i * 10 + k} 28V${28 - h}`;
+    if (l < 0) for (const k of [2.2, 7.9]) down += `M${i * 10 + k} 32V${32 + h}`;
+  }
+  const line = (path, w, o) => { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); for (const [k, v] of Object.entries({ d: path, stroke: 'var(--ink)', 'stroke-width': w, opacity: o, 'vector-effect': 'non-scaling-stroke' })) p.setAttribute(k, v); return p; };
+  svg.replaceChildren(line('M0 30H300', 1, .3), line(dots, 1, .5), line(up, 1.4, 1), line(down, 1, .8));
+  put($('#days p'), m.days.length ? `Up: Moon won ${won[0]}. Down: Night won ${won[1]}.` : 'The first result comes at midnight UTC.');
+}
+async function pull(team) {
+  const m = match(), me = mine(m);
+  if (waiting || (!me && shut(m, team))) return;
+  note = null; waiting = { team, cm: cmNow(me) }; Object.assign(thread, { on: true, start: performance.now(), end: 0, team }); feel(team, 25); words();
+  let r; try { r = await fork.act([team + 1]); } catch { r = { ok: false }; }
+  waiting = null; thread.end = performance.now();
+  if (!r.ok) { thread.on = false; const mine = note = r.say || 'That did not work. Try again.'; setTimeout(() => { if (note === mine) { note = null; words(); } }, 6000); }
+  words(); wake();
+}
+
+// ---- the picture
+const cv = $('#c'), g = cv.getContext('2d'), css = getComputedStyle(document.documentElement), color = (n) => css.getPropertyValue(n).trim(), INK = color('--ink'), DARK = color('--dark'), PAGE = color('--page'), MOONLIGHT = color('--moon'), SOFT = color('--soft');
+const N = 72, y = new Float32Array(N), vy = new Float32Array(N), thread = { on: false, start: 0, end: 0, team: 0 };
+let W = 0, H = 0, q = 1, G = null, back = null, disc = null, x = 0, vx = 0, tight = 0, angle = 0, va = 0, running = false, before = 0;
+// the ruler gets finer the more was pulled today, so one pull is always something you can see
+const reach = () => { const m = match(); return 400 + 10 * Math.sqrt(m.cm[0] + m.cm[1]); };
+const at = (lead, k) => lead / (Math.abs(lead) + k);
+const goal = () => { const m = match(); return -at(m.cm[0] - m.cm[1], reach()) * G.span; };
+function layer(w, h, paint) { const c = document.createElement('canvas'); c.width = Math.ceil(w * q); c.height = Math.ceil(h * q); const d = c.getContext('2d'); d.scale(q, q); paint(d); return c; }
+const wave = (a, b) => Math.sin(a * 1.3 + b * 2.1) * .5 + Math.sin(a * 2.9 - b * 1.7 + 2) * .3 + Math.sin(a * 5.3 + b * .9 + 4) * .2;
+function size() {
+  const r = cv.getBoundingClientRect(); W = r.width; H = r.height; q = Math.min(2, devicePixelRatio || 1); cv.width = Math.round(W * q); cv.height = Math.round(H * q);
+  const wide = innerWidth >= 760, R = wide ? 82 : Math.min(48, W * .13), edge = wide ? Math.max(120, W * .13) : W * .115, top = wide ? 84 : 6, floor = wide ? H - 96 : H - 30;
+  G = { wide, R, edge, rope: top + (floor - top) * .42, floor, thick: wide ? 13 : 8.5, step: wide ? 25 : 17, rise: wide ? 30 : 15, sag: wide ? 20 : 9, span: W / 2 - edge - R - (wide ? 34 : 14) };
+  back = layer(W, H, (d) => {
+    // hills of fine lines, like the land on our banner, with the valley in the middle
+    for (const [from, tall, gap, light, key] of [[.62, .34, wide ? 5 : 4, .24, 1], [.86, .3, wide ? 6 : 5, .38, 5]]) for (let k = 0; k < 26; k++) {
+      const base = H * from + k * gap; d.beginPath();
+      for (let X = -6; X <= W + 6; X += 6) { const u = X / W * 2 - 1, Y = base - H * tall * Math.pow(Math.abs(u), 1.7) * (1 + .35 * wave(u * 2 + key, k * .05)) - 5 * wave(u * 5 + key, k * .09); d.lineTo(X, Y); }
+      if (!k) { d.save(); d.lineTo(W + 9, H + 9); d.lineTo(-9, H + 9); d.fillStyle = DARK; d.globalAlpha = 1; d.fill(); d.restore(); }
+      d.strokeStyle = INK; d.globalAlpha = light * (1 - k / 26); d.lineWidth = .8; d.stroke();
+    }
+    // paper grain
+    let seed = 9; const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647; d.fillStyle = INK; for (let i = 0; i < W * H / 60; i++) { d.globalAlpha = .02 + R() * .05; d.fillRect(R() * W, R() * H, .7, .7); }
+    // quiet ground under the words
+    d.globalAlpha = 1; const f = d.createLinearGradient(0, H - (wide ? 110 : 34), 0, H); f.addColorStop(0, 'rgba(18,18,17,0)'); f.addColorStop(.75, DARK); d.fillStyle = f; d.fillRect(0, H - 120, W + 2, 124);
+  });
+  disc = [0, 1].map((t) => layer(R * 2 + 4, R * 2 + 4, (d) => {
+    d.translate(R + 2, R + 2); d.beginPath(); d.arc(0, 0, R, 0, 7); d.fillStyle = t ? DARK : INK; d.fill(); d.save(); d.clip(); d.strokeStyle = t ? INK : PAGE; d.globalAlpha = .75;
+    for (let Y = -R - 3; Y < R + 3; Y += 3) { d.beginPath(); for (let X = -R; X <= R; X += 3) d.lineTo(X, Y + 2.4 * wave(X / R * 1.4 + (t ? 0 : 3), Y / R * 2)); d.lineWidth = t ? .35 + .9 * Math.pow(Math.max(0, 1 - Y / R) / 2, 1.5) : .1 + .95 * Math.pow(Math.max(0, 1 + Y / R) / 2, 2.4); d.stroke(); }
+    d.restore(); if (t) { d.beginPath(); d.arc(0, 0, R - .5, 0, 7); d.strokeStyle = INK; d.lineWidth = 1; d.stroke(); }
+  }));
+  x = goal(); vx = 0;
+}
+const lift = () => -x / G.span * G.rise;
+/** the height of the rope at X */
+function ropeAt(X) {
+  const a = G.edge, b = W - G.edge, u = Math.min(1, Math.max(0, (X - a) / (b - a))), l = lift(), i = u * (N - 1), k = Math.min(N - 2, Math.floor(i)), mark = (W / 2 + x - a) / (b - a);
+  const hang = u < mark ? u / mark : (1 - u) / (1 - mark); // the weight hangs where the mark is
+  return G.rope - l + 2 * l * u + G.sag * (1 - tight * .7) * (hang * .65 + 4 * u * (1 - u) * .35) + y[k] + (y[k + 1] - y[k]) * (i - k);
+}
+function draw(t) {
+  g.setTransform(q, 0, 0, q, 0, 0); g.globalAlpha = 1; g.fillStyle = DARK; g.fillRect(0, 0, W, H); g.drawImage(back, 0, 0, W, H);
+  const cx = W / 2, a = G.edge, b = W - G.edge, r = G.thick, l = lift(), k = reach();
+  // the ruler
+  g.strokeStyle = INK; g.fillStyle = SOFT; g.lineWidth = 1; g.font = `400 13px ${color('--mono')}`; g.fontStretch = 'condensed'; g.textAlign = 'center'; g.textBaseline = 'top';
+  g.globalAlpha = .4; g.beginPath(); g.moveTo(cx - G.span, G.floor + .5); g.lineTo(cx + G.span, G.floor + .5);
+  let free = 26, close = 0; const text = [[0, '0']];
+  for (const m of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 300, 500, 1000]) {
+    const d = at(m * 100, k) * G.span, big = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].includes(m) && d > free && d < G.span - 12;
+    if (big) { free = d + 44; text.push([d, m + ' m'], [-d, m + ' m']); }
+    if (!big && (d < close + 6 || d > G.span - 2)) continue;
+    close = d; for (const e of [-1, 1]) { g.moveTo(cx + e * d, G.floor); g.lineTo(cx + e * d, G.floor - (big ? 8 : 4)); }
+  }
+  g.stroke(); g.globalAlpha = 1; g.beginPath(); g.moveTo(cx, G.floor); g.lineTo(cx, G.floor - 14); g.stroke(); for (const [d, w] of text) g.fillText(w, cx + d, G.floor + 7);
+  // the rope: many fine lines that turn around each other
+  const n = G.wide ? 6 : 5, step = G.step, len = step * 1.75, paths = Array.from({ length: n }, () => new Path2D()), off = ((x % step) + step) % step;
+  g.beginPath(); for (let X = a; X <= b; X += 8) g.lineTo(X, ropeAt(X)); g.strokeStyle = DARK; g.lineWidth = r * 2 + 5; g.stroke();
+  for (let X0 = a - len - step + off; X0 < b; X0 += step) for (let j = 0; j < n; j++) {
+    const R = r * (.8 + .2 * Math.sin(Math.PI * (j + .5) / n)), sx = X0 + j / n * step;
+    if (sx >= a && sx + len <= b) for (let i = 0; i <= 12; i++) { const X = sx + i / 12 * len, Y = ropeAt(X) + R * Math.cos(Math.PI * i / 12); if (i) paths[j].lineTo(X, Y); else paths[j].moveTo(X, Y); }
+  }
+  g.strokeStyle = INK; g.lineCap = 'round';
+  for (let j = 0; j < n; j++) { const f = Math.sin(Math.PI * (j + .5) / n); g.globalAlpha = .25 + .75 * f; g.lineWidth = step / n * (.3 + .4 * f); g.stroke(paths[j]); }
+  // the light comes from above, so the lower half is darker
+  g.strokeStyle = DARK; g.lineCap = 'butt'; g.globalAlpha = .11; for (let i = 0; i < 9; i++) { g.beginPath(); for (let X = a; X <= b; X += 8) g.lineTo(X, ropeAt(X) + r * (.6 + i * .06)); g.lineWidth = r * (1.12 - i * .12); g.stroke(); }
+  g.globalAlpha = 1;
+  // your own pull: a bright thread that runs along the rope to your team
+  if (thread.on) {
+    const go = still.matches ? 1 : Math.min(1, (t - thread.start) / 500), gone = thread.end ? Math.min(1, (t - thread.end) / (still.matches ? 1 : 1100)) : 0, from = cx + x, to = thread.team ? b - G.R : a + G.R, e = from + (to - from) * (1 - Math.pow(1 - go, 3));
+    if (gone >= 1) thread.on = false;
+    else { g.globalAlpha = 1 - gone; g.beginPath(); for (let i = 0; i <= 40; i++) { const X = from + (e - from) * i / 40; g.lineTo(X, ropeAt(X)); } g.strokeStyle = DARK; g.lineWidth = 6; g.stroke(); g.strokeStyle = MOONLIGHT; g.lineWidth = 2.5; g.stroke(); g.globalAlpha = 1; }
+  }
+  // the two of them
+  g.drawImage(disc[0], a - G.R - 2, G.rope - l - G.R - 2, G.R * 2 + 4, G.R * 2 + 4); g.drawImage(disc[1], b - G.R - 2, G.rope + l - G.R - 2, G.R * 2 + 4, G.R * 2 + 4);
+  // the mark: a weight on a line that shows where the rope is
+  const mx = cx + x, my = ropeAt(mx), w = r * .95, h = r * 1.5, down = G.floor - 17 - my, B = G.wide ? 9 : 6.5, T = B * 2.6, bars = 5; g.save(); g.translate(mx, my);
+  g.fillStyle = DARK; g.fillRect(-w - 2, -h - 2, w * 2 + 4, h * 2 + 4); g.fillStyle = INK; for (let i = 0; i < bars; i++) g.fillRect(-w + i * (w * 2 / bars), -h, w * 2 / bars - 1.2, h * 2);
+  g.rotate(angle); g.strokeStyle = INK; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h); g.lineTo(0, down - T); g.stroke();
+  g.beginPath(); g.moveTo(0, down); g.lineTo(-B, down - T * .72); g.lineTo(-B * .55, down - T); g.lineTo(B * .55, down - T); g.lineTo(B, down - T * .72); g.closePath(); g.fill();
+  g.strokeStyle = DARK; g.globalAlpha = .7; g.beginPath(); for (const i of [.1, .32, .54, .76]) { g.moveTo(B * i * .55, down - T); g.lineTo(B * i, down - T * .72); g.lineTo(0, down); } g.stroke(); g.restore();
+}
+/** one pull: the rope jumps, a wave runs along it, the weight swings */
+function feel(team, cm) {
+  const e = team ? 1 : -1, f = Math.min(1.5, Math.sqrt(cm / 100));
+  if (!still.matches) { vx += e * f * (G.wide ? 150 : 90); tight = Math.min(1, tight + .7 * f); const c = team ? N - 9 : 8; for (let i = 1; i < N - 1; i++) vy[i] -= f * (G.wide ? 210 : 120) * Math.exp(-((i - c) ** 2) / 14); }
+  wake();
+}
+function wake() {
+  if (still.matches) { x = goal(); draw(performance.now()); if (thread.on && thread.end) setTimeout(() => draw(performance.now()), 20); return; }
+  if (!running) { running = true; before = performance.now(); requestAnimationFrame(frame); }
+}
+function frame(t) {
+  if (t - before < 15) return requestAnimationFrame(frame); // at most 60 pictures a second
+  const to = goal(); let left = Math.min(.05, (t - before) / 1000), most = 0; before = t;
+  for (; left > 0; left -= 1 / 240) {
+    const d = Math.min(left, 1 / 240), ax = (to - x) * 26 - vx * 7.4; vx += ax * d; x += vx * d; tight -= tight * 2.6 * d; va += (-angle * 34 - va * 1.7 + ax * .011) * d; angle += va * d;
+    for (let i = 1; i < N - 1; i++) vy[i] += ((y[i - 1] + y[i + 1] - 2 * y[i]) * 3600 - vy[i] * 3.4 - y[i] * 20) * d;
+    for (let i = 1; i < N - 1; i++) y[i] += vy[i] * d;
+  }
+  for (let i = 0; i < N; i++) most = Math.max(most, Math.abs(y[i]), Math.abs(vy[i]) / 30);
+  const busy = (thread.on && (thread.end || t - thread.start < 520)) || Math.abs(to - x) > .08 || Math.abs(vx) > .4 || Math.abs(angle) > .002 || Math.abs(va) > .01 || most > .06 || tight > .01;
+  if (!busy) { x = to; vx = va = angle = tight = 0; y.fill(0); vy.fill(0); running = false; }
+  draw(t); if (busy) requestAnimationFrame(frame);
+}
+
+// ---- news from the chain
+fork.onState((n) => {
+  const old = s && match(); s = n; s.m = read(n.state); got = performance.now();
+  if (!G) size();
+  const m = match(); words();
+  if (old && old.day === m.day) for (const t of [0, 1]) if (m.cm[t] > old.cm[t]) feel(t, m.cm[t] - old.cm[t]);
+  wake();
+});
+function tab(to) { $('#app').dataset.tab = to; for (const b of $('#tabs').children) { b.setAttribute('aria-selected', b.dataset.to === to); b.tabIndex = b.dataset.to === to ? 0 : -1; } }
+$('#tabs').onclick = (e) => { if (e.target.dataset.to) tab(e.target.dataset.to); };
+$('#tabs').onkeydown = (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { tab($('#app').dataset.tab === 'best' ? 'days' : 'best'); $('#tabs [aria-selected=true]').focus(); } };
+tab('best');
+let day = 0; setInterval(() => { if (!s) return; words(); const d = match().day; if (d !== day) { day = d; wake(); } }, 1000);
+new ResizeObserver(() => { if (s) { size(); words(); draw(performance.now()); wake(); } }).observe($('#scene'));
+document.fonts?.ready.then(() => { if (G) wake(); });
+</script>
+</html>

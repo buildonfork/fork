@@ -1,0 +1,94 @@
+![Fork: one road that splits in two under a full moon](docs/banner.jpg)
+
+# Fork
+
+A launchpad for Solana coins where every coin gets its own small blockchain.
+
+[buildonfork.com](https://buildonfork.com) · [x.com/BuildonFork](https://x.com/BuildonFork)
+
+The coin stays on Solana. Its chain is where people do things together: take a crown, paint a wall, claim a name.
+
+## How it works
+
+1. You launch a coin on Raydium LaunchLab with your own wallet. Fork's server sees it on Solana and starts a chain for it. You can also start a chain without a coin.
+2. Everything people do is a signed action. It has the format of a normal Solana transaction.
+3. The blocks run on one file, `chain/engine.wasm`. It uses Solana's open source engine (Agave, Apache 2.0), with small changes so that a browser gives the same answer as a server.
+4. The server (`chain/server.mjs`) makes the blocks, keeps them on disk and hands them out.
+5. On the chain `fork`, people who hold $FORK make blocks in their browser. The server hands out the turns and checks every block.
+6. Any browser can load the same engine and run every block again from the first one (`public/line.js`, `src/lib/checker.ts`).
+7. Holders of $FORK can burn coins on Solana to pay for more actions on the chain `fork`, after the free ones of the day.
+8. The apps are Solana programs written in Rust (`chain/apps`). New ones can join the running chain `fork` through a block (`chain/builds`): people send ideas, Fork picks one, AI writes the app, Fork checks it, anybody can try it at [buildonfork.com/build](https://buildonfork.com/build), and holders vote.
+
+## Run it on your computer
+
+You need Node.js 22.13 or newer, 24 or 26. It was tested with Node 26 on a Mac.
+
+```
+npm ci
+PRICES=0 node chain/server.mjs
+```
+
+The server listens on http://127.0.0.1:4700 and starts with one empty chain called `fork`. It keeps its data in `chain/data`. Then, in a second window:
+
+```
+NEXT_PUBLIC_CHAIN_URL=http://127.0.0.1:4700 npm run dev
+```
+
+Open http://localhost:4620. Signing in with a wallet, burning and launching use the real Solana, also from your computer.
+
+To try voting and new apps without a real wallet, stop the server and start the test server instead. It comes with a pretend Solana and 12 test holders:
+
+```
+node chain/tools/stand.mjs
+```
+
+Tests:
+
+```
+npx tsc --noEmit
+npx vitest run
+cd chain && node --test server.test.mjs holders.test.mjs builds.test.mjs
+```
+
+A few tests in `tests/` need a local copy of Solana (surfpool) or a running test server. They are skipped without it.
+
+## Check the engine
+
+The SHA-256 of `chain/engine.wasm` in this repository is
+
+```
+8438924abd7c5962667d7f581dd3bd20d56309eb6a3157aec6ff64af773844f5
+```
+
+Check it with `shasum -a 256 chain/engine.wasm`. The live server names its own at https://chain.buildonfork.com/health, under `engine`.
+
+To build it yourself you need Rust 1.100.1 and a Mac or Linux:
+
+```
+rustup target add wasm32-unknown-unknown
+rustup component add llvm-tools
+OUT=my-engine.wasm chain/build.sh engine
+node chain/engine/test.mjs
+```
+
+Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes folder names of your computer into it. The last command tests the file that is in the repository.
+
+## Still in development
+
+- Hard forks: splitting a coin launched on Fork into two.
+- The Island and The Arena.
+- Blocks made by holders, and new apps, on other chains than `fork`.
+- Writing a fingerprint of all chains to Solana every hour.
+- Launching an app from an idea without Fork's hand. Today Fork picks the idea, checks the app and opens the vote.
+
+## Good to know
+
+- Fork's server hands out the turns, makes the blocks of all other chains, and makes the blocks of `fork` when nobody is there.
+- The check in your browser proves that the blocks follow the rules. It cannot prove that the server left no action out.
+- The code is unaudited.
+- Nothing on a Fork chain has a price, and no real coin ever moves onto one. A coin on Solana can lose all its value, and burned coins are gone forever.
+- The questions in `chain/lib/quiz.json` are samples. The live site uses others.
+
+More: [docs/CHAIN-API.md](docs/CHAIN-API.md), [docs/HOLDERS.md](docs/HOLDERS.md), [docs/FUEL.md](docs/FUEL.md), [docs/BUILD.md](docs/BUILD.md).
+
+Work of others in this repository is named in [NOTICE](NOTICE). Not affiliated with Solana, Anza or Raydium.

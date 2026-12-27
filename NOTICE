@@ -1,0 +1,29 @@
+Fork contains work of others. Their licenses stay with their files.
+
+Solana's open source engine (Agave), by Anza and the Solana developers. Apache License 2.0.
+  https://github.com/anza-xyz/agave
+  engine-test/solana/vendor/solana-program-runtime   version 4.3.2, changed by Fork
+  engine-test/solana/vendor/solana-svm-measure       version 4.3.2, changed by Fork
+  public/engine/agave-f4e568a.txt                    parts of the source text, shown on the site
+  License text: public/engine/AGAVE-LICENSE.txt
+
+solana-sbpf, by the Solana and Anza developers. Apache License 2.0 or MIT.
+  https://github.com/anza-xyz/sbpf
+  engine-test/solana/vendor/solana-sbpf              version 0.23.0, changed by Fork
+  License texts: LICENSE-APACHE and LICENSE-MIT in that folder
+
+The changes in these three folders make a 32-bit browser give the same answer as a 64-bit server.
+
+chain/engine.wasm is built from chain/engine. It contains these crates, LiteSVM and the other
+Rust crates listed with their versions in chain/engine/Cargo.lock, each under its own license.
+
+Fonts, both under the SIL Open Font License 1.1 (https://openfontlicense.org)
+  Archivo, by Omnibus-Type          loaded by next/font; outlines in src/gl/wide.ts, src/ui/block-card-letters.ts
+                                    and public/engine
+  Martian Mono, by Evil Martians    loaded by next/font; outlines in src/ui/block-card-letters.ts and public/engine
+
+Packages from npm are not in this repository. package.json and package-lock.json name them:
+  next, react, react-dom, three, vitest, prettier, and the type packages: MIT
+  playwright, typescript: Apache License 2.0
+
+Solana, Anza and Raydium are names of others. Fork is not affiliated with them.

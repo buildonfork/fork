@@ -1,0 +1,46 @@
+// The engine: one wasm file, numbers in, numbers out. The browsers run the very same file.
+export const WRONG = {
+  1: 'The block is not in the right shape.', 2: 'The block does not have the next number.', 3: 'The block does not follow the one before it.',
+  4: 'The hash does not fit what is in the block.', 5: 'The actions did something else than the block says.', 6: 'The state after the block is not what the block says.', 7: 'There is an action in the block that must not be there.',
+  8: 'The signature of the maker is wrong.', 9: 'The program of an app is missing, or it is not the one the block names.',
+};
+export class Engine {
+  /** files: where the programs of new apps are, by fingerprint */
+  constructor(module, files = null) { this.files = files; /** the fingerprint of the program that check could not find */ this.missing = ''; this.x = new WebAssembly.Instance(module, {}).exports; this.x.start?.(); }
+  #with(bytes, f) { const { x } = this, p = x.take(bytes.length); new Uint8Array(x.memory.buffer).set(bytes, p); const r = f(p, bytes.length); x.give(p, bytes.length); return r; }
+  #out() { const { x } = this; return Buffer.from(new Uint8Array(x.memory.buffer, x.out_ptr(), x.out_len())); }
+  #err() { const { x } = this; return Buffer.from(new Uint8Array(x.memory.buffer, x.err_ptr(), x.err_len())).toString('utf8'); }
+  open(settings) { const id = this.#with(Buffer.from(settings), (p, n) => this.x.open(p, n)); if (!id) throw new Error(`The engine refused these settings. ${this.#err()}`); return id; }
+  fork(from, settings) { const id = this.#with(Buffer.from(settings), (p, n) => this.x.fork(from, p, n)); if (!id) throw new Error(`The engine refused this fork. ${this.#err()}`); return id; }
+  /** a second one with all of its state, to try something out */
+  copy(id) { const n = this.x.copy(id); if (!n) throw new Error(`The engine could not copy a chain. ${this.#err()}`); return n; }
+  drop(id) { this.x.drop_chain(id); }
+  chainId(id) { this.x.chain_id(id); return this.#out(); }
+  /** makes the next block. Answers the block and one result per action. With a maker (32 bytes) the last 64 bytes are left empty for its signature */
+  make(id, time, txs, maker = null) {
+    const parts = maker ? [maker] : []; for (const t of txs) { const l = Buffer.alloc(4); l.writeUInt32LE(t.length); parts.push(l, t); }
+    const r = this.#with(Buffer.concat(parts), (p, n) => (maker ? this.x.make_by : this.x.make)(id, BigInt(time), p, n)), block = this.#out(), why = () => { this.x.why(); return JSON.parse(this.#out().toString('utf8')); };
+    return { r, block, results: txs.length ? why() : [], err: this.#err() };
+  }
+  /** the fuel of a key (32 bytes), in base units of the coin. null = this chain has no gas */
+  fuel(id, key) { if (this.#with(key, (p, n) => this.x.fuel(id, p, n))) return null; const b = this.#out(); return { price: b.readBigUInt64LE(32), total: b.readBigUInt64LE(40), left: b.readBigUInt64LE(56) }; }
+  /** does a block again. 0 = right */
+  check(id, block) {
+    for (let last = ''; ;) {
+      const r = this.#with(block, (p, n) => this.x.check(id, p, n)); if (r !== 9) return r;
+      // a new app: its program comes from the disk, then the same block is checked once more
+      this.missing = this.#out().toString('hex'); const f = this.missing === last ? null : this.files?.get(this.missing); if (!f) return r; last = this.missing; this.file(f);
+    }
+  }
+  /** keeps a program in memory, so that a block can name it */
+  file(program) { if (this.#with(program, (p, n) => this.x.file(p, n))) throw new Error('This program is too big.'); return this.#out().toString('hex'); }
+  /** why this program would not be taken in. '' = it would */
+  look(program) { return this.#with(program, (p, n) => this.x.look(p, n)) ? this.#err() || 'No reason was given.' : ''; }
+  /** the new apps of a chain, in the order they came */
+  apps(id) {
+    if (this.x.apps(id)) return []; const b = this.#out(), l = []; let at = 0; const hex = () => b.toString('hex', at, (at += 32)), text = () => { const n = b[at++]; return b.toString('latin1', at, (at += n)); };
+    while (at < b.length) { const a = { i: l.length, id: hex(), program: hex(), card: hex(), size: b.readUInt32LE(at), vote: b.readUInt16LE(at + 4), paused: b[at + 6] === 1, block: Number(b.readBigUInt64LE(at + 7)) }; at += 15; a.name = text(); a.by = text(); l.push(a); } return l;
+  }
+  /** the raw state of the i-th new app */
+  state(id, i) { if (this.x.read(id, 16 + i)) throw new Error('This chain does not have that app.'); return this.#out(); }
+}

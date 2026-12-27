@@ -1,0 +1,1 @@
+import type { Metadata } from 'next'; import { MakePage } from '@/ui/makers'; export const metadata: Metadata = { title: 'Make blocks', description: 'Hold $FORK and your browser takes its turn making the blocks of the Fork chain.' }; export default function Page() { return <MakePage />; }

@@ -1,0 +1,18 @@
+'use client';
+import { useMemo } from 'react'; import Link from 'next/link';
+import { ChainName, Gate, Unreachable, useChain } from './kit'; import { AppPane, appTxs } from './apps'; import { Code, Engraving, Flip, State } from './parts';
+import { ago, app, height, isStar, net, num, soon, templateInfo, timeOf, type Template } from '@/lib/chains'; import { addedAt } from '@/lib/added'; import { LiveApp } from './build/live';
+
+/** the chains know which apps came in through a block. All others are the ones every chain starts with */
+export function AppPage(p: { id: string; source: string }) { const any = useChain(''), hit = any === 'wait' ? undefined : addedAt(p.id); return hit ? <LiveApp key={hit.a.id} x={hit.x} a={hit.a} /> : <OldApp {...p} />; }
+/** one app on one chain. source: the program that runs it, read from the repository when the page is built */
+function OldApp({ id, source }: { id: string; source: string }) {
+  const at = id.indexOf('-'), t = id.slice(0, at) as Template, x = useChain(id.slice(at + 1)), live = x && x !== 'wait' ? x : null, h = live ? height(live) : 0, list = useMemo(() => (live ? appTxs(live, id, 1e9) : []), [live, id, h]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (x === 'wait') return <div className="wrap page"><Engraving text="app" /></div>; if (!x && net() === 'off') return <div className="wrap page"><Unreachable top /></div>;
+  const a = app(id), known = !!templateInfo(t); if (!x || !known || (!a && !soon(t))) return <div className="wrap page"><State top kind="empty" title="There is no app here." text="Look at the ones that run today." action={<Link className="btn" href="/apps">See all apps</Link>} /></div>;
+  const [name, about] = templateInfo(t), dev = soon(t), pane = <AppPane a={a ?? { id, template: t }} x={x} />, people = new Set(list.map((q) => q.from)).size;
+  const info = <div className="ap-info"><h1>{name}</h1><p className="lead">{about}</p><dl className="kv"><dt>Runs on</dt><dd><ChainName x={x} /></dd><dt>State</dt><dd>{dev ? 'In development' : 'Running'}</dd>{!dev && <><dt>Actions</dt><dd className="mono">{num(list.length)}</dd><dt>People</dt><dd className="mono">{num(people)}</dd><dt>Costs</dt><dd>Every action is one of your {x.free} free ones for the day.{x.gas && <> After those, <Link className="link" href="/fuel">fuel</Link> pays.</>}</dd></>}</dl>
+    {!dev && (list.length ? <ol className="nowlist">{list.slice(0, 5).map((q) => <li key={q.id}><Link href={`/c/${x.slug}/tx/${q.id}`}><span className="say">{q.who === 'you' ? <span className="mark">{q.say}</span> : q.say}</span><span className="mono on">block {num(q.n)}</span><span className="soft">{ago(timeOf(x, q.n))}</span></Link></li>)}</ol> : <p className="soft">Nobody has used it on this chain yet. You can be the first.</p>)}</div>;
+  const code = source && !dev ? <section className="ap-code"><h2>The program</h2><p className="soft" style={{ margin: '8px 0 14px' }}>This is what runs on the chain, a normal Solana program.</p><Code title={`${t}.rs`} lang="rust" code={source} max={620} /></section> : null;
+  return <div className="wrap page appp"><nav className="crumb" aria-label="Where you are"><Link className="link" href="/apps">apps</Link><span aria-hidden>/</span><ChainName x={x} /><span aria-hidden>/</span><span>{name}</span></nav><Gate top what={name} empty={{ title: 'Nothing here yet.', text: 'Come back in a moment.' }}><div className={isStar(t) ? 'ap-big' : ''}>{source && !dev ? <Flip min={420} source={() => ({ title: `${t}.rs`, lang: 'rust', code: source })}>{pane}</Flip> : pane}</div><div className={code ? 'duo ap-below' : 'ap-below'}>{info}{code}</div></Gate></div>;
+}

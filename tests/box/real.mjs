@@ -1,0 +1,17 @@
+// The real pages in the box, on the running stand (site 4620, chain 4700). node tests/box/real.mjs <edge|webkit> . Pictures go to BOX_PICS
+import { mkdirSync } from 'node:fs'; import { join } from 'node:path'; import { chromium, webkit } from 'playwright';
+const SITE = process.env.SITE || 'http://localhost:4620', OUT = process.env.BOX_PICS || 'test-pictures', eng = process.argv[2] || 'edge', only = process.argv[3]?.split(','); mkdirSync(OUT, { recursive: true });
+const b = eng === 'edge' ? await chromium.launch({ channel: 'msedge' }) : await webkit.launch(); let bad = 0;
+for (const [slug, path] of [['tug-of-war', '/build/tug-of-war'], ['daily-quiz', '/build/daily-quiz'], ['chess', '/build/chess'], ['live tug', '/apps/tug-of-war-fork']]) for (const wide of [true, false]) {
+  if (only && !only.includes(slug)) continue; const x = await b.newContext({ viewport: wide ? { width: 1280, height: 900 } : { width: 390, height: 844 }, hasTouch: !wide }), p = await x.newPage(), errors = []; p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  try {
+    await p.goto(SITE + path, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await p.locator('.abox iframe').waitFor({ timeout: 40000 }); await p.locator('.abox-say').waitFor({ state: 'detached', timeout: 30000 }); await p.waitForTimeout(1500); await p.locator('.abox').scrollIntoViewIfNeeded(); await p.evaluate(() => scrollBy(0, document.querySelector('.abox').getBoundingClientRect().top - 70)); await p.waitForTimeout(500);
+    const f = p.frames().find((q) => q.parentFrame() === p.mainFrame()), i = await f.evaluate(() => ({ fonts: [...document.fonts].map((v) => v.family + ' ' + v.status).join(', '), font: getComputedStyle(document.body).fontFamily.slice(0, 40), wide: document.documentElement.scrollWidth - innerWidth, tall: document.documentElement.scrollHeight - innerHeight }));
+    // one real press in the page: through the box into a block, and back into the page
+    const live = slug.startsWith('live'), press = { 'tug-of-war': /moon/i, 'live tug': /(moon|night)/i, 'daily-quiz': /sun/i, chess: /e4/i }[slug]; await f.getByRole('button', { name: press, disabled: false }).first().click({ timeout: 5000 }); if (live) await p.getByRole('button', { name: 'Write it', exact: true }).click({ timeout: 5000 }); await p.locator('.abox-foot').getByText(/^You .*block/).waitFor({ timeout: 15000 }).catch(() => {}); i.did = await p.locator('.abox-foot span').first().innerText(); if (!/^You .*block/.test(i.did)) bad++; await p.waitForTimeout(900);
+    if (slug === 'chess') { await p.getByRole('button', { name: 'Report', exact: true }).click(); await p.waitForTimeout(600); await p.screenshot({ path: join(OUT, `${eng}-report-${wide ? 'wide' : 'phone'}.png`) }); await p.keyboard.press('Escape'); }
+    await p.screenshot({ path: join(OUT, `${eng}-${slug.replace(' ', '-')}-${wide ? 'wide' : 'phone'}.png`) }); console.log(eng, slug, wide ? 'wide' : 'phone', JSON.stringify(i), errors.length ? 'ERRORS ' + [...new Set(errors)].join(' | ').slice(0, 500) : 'no errors');
+  } catch (e) { bad++; await p.screenshot({ path: join(OUT, `${eng}-${slug.replace(' ', '-')}-failed.png`) }).catch(() => {}); console.log(eng, slug, 'WRONG', String(e.message).split('\n')[0], errors.slice(0, 3).join(' | ').slice(0, 400)); } await x.close();
+}
+await b.close(); process.exit(bad ? 1 : 0);

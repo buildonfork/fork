@@ -1,0 +1,9 @@
+/* the address of the coin and our X account: first thing on the first page */
+.coinbar{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 26px;position:relative;z-index:2}
+.ca,.ca-x{display:inline-flex;align-items:center;height:44px;border-radius:2px;background:var(--surface);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);font-family:inherit;font-weight:500;font-size:14px;line-height:1;text-decoration:none;transition:box-shadow .2s;white-space:nowrap}
+.ca{padding:0;overflow:hidden;cursor:pointer;border:0}.ca b{align-self:stretch;display:grid;place-items:center;padding:0 14px;background:var(--ink);color:var(--on-ink);font-weight:650;font-size:15px}
+.ca .mono{padding:0 14px;font-size:14px;letter-spacing:0}.ca i{font-style:normal;min-width:80px;text-align:center;align-self:stretch;display:grid;place-items:center;padding:0 12px;border-left:1px solid var(--line)}.ca i[data-ok]{background:var(--ink);color:var(--on-ink)}
+.ca-x{gap:9px;padding:0 15px}.ca:hover,.ca-x:hover{box-shadow:inset 0 0 0 1px var(--ink)}.ca-s{display:none}.xlink{color:var(--ink);display:grid;place-items:center}
+@media(max-width:760px),(max-height:760px){.coinbar{margin-bottom:18px}}
+@media(max-width:1500px){.ca-l{display:none}.ca-s{display:inline}}
+@media(max-width:760px){.coinbar{gap:8px;flex-wrap:nowrap}.ca{flex:1;min-width:0}.ca b{padding:0 11px}.ca .mono{padding:0 8px;font-size:13px;flex:1;text-align:center}.ca i{min-width:0;padding:0 10px;font-size:13px}.ca-x{padding:0;width:44px;justify-content:center;flex:none}.ca-x span{display:none}}

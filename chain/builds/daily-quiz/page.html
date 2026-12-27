@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daily quiz</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--page);color:var(--ink);font:400 16px/1.4 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+h1,h2,p,ol{margin:0;padding:0;font-weight:inherit}
+ol{list-style:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer}
+[hidden]{display:none!important}
+.sr{position:fixed;top:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mono{font-family:var(--mono);font-stretch:75%}
+.soft{color:var(--soft)}
+.small{font-size:14px}
+:focus-visible{outline:2px solid var(--moon);outline-offset:3px;border-radius:2px}
+
+/* phone: the sky on top, one view, three tabs at the bottom */
+#app{min-height:100%;display:flex;flex-direction:column}
+.sky{position:relative;height:80px;overflow:hidden;border-bottom:1px solid var(--line);flex:none}
+.sky svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.moon{transition:transform 1.2s cubic-bezier(.2,0,.05,1)}
+.view{display:none;flex:1;flex-direction:column;padding:14px 20px 10px;min-width:0}
+[data-tab=today] #today,[data-tab=before] #before,[data-tab=best] #best{display:flex}
+.line{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+h1,h2{font-weight:560;font-stretch:112%;letter-spacing:-.02em;line-height:1.12;text-wrap:balance;overflow-wrap:anywhere}
+h1{font-size:clamp(22px,6.4vw,26px);margin-top:8px}
+#today .answers{margin-top:8px}
+.answers{display:grid;gap:8px;padding:14px 0 7px}
+.answers.has{padding-bottom:0}
+.answer{position:relative;display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:12px;width:100%;min-height:54px;padding:7px 16px;background:var(--surface);border-radius:2px;box-shadow:inset 0 0 0 1px var(--line);font-size:17px;font-weight:500;line-height:1.2;overflow-wrap:anywhere;transition:opacity .4s,background .18s}
+.answer i{font:400 13px/1 var(--mono);font-stretch:75%;color:var(--soft)}
+.answer em{font:400 13px/1.2 var(--sans);color:var(--soft);display:flex;align-items:center;gap:7px;text-align:right}
+.answer svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;flex:none}
+button.answer:hover{background:color-mix(in srgb,var(--surface) 90%,var(--ink))}
+button.answer:active{background:color-mix(in srgb,var(--surface) 80%,var(--ink))}
+/* yours: a cream sheet on a stack of fine layers, like the logo */
+.answer.mine{background:var(--moon);color:var(--on-ink);box-shadow:none;margin-bottom:7px}
+.answer.mine::after{content:"";position:absolute;left:0;right:0;top:100%;height:7px;transform-origin:top;background:repeating-linear-gradient(to bottom,var(--page) 0 1px,var(--moon) 1px 2px);opacity:.62;animation:stack .5s cubic-bezier(.2,0,.05,1)}
+.answer.mine i,.answer.mine em{color:var(--on-ink)}
+.answer.off{color:var(--soft)}
+.answer.right:not(.mine){box-shadow:inset 0 0 0 1.5px var(--ink)}
+.answer.right em{color:inherit}
+@keyframes stack{from{transform:scaleY(0)}}
+.say{min-height:40px;margin-top:8px;font-size:14px;color:var(--soft)}
+.say b{font-weight:500;color:var(--ink)}
+.say.bad{color:var(--ink)}
+.last{display:flex;align-items:center;gap:8px;width:100%;margin-bottom:9px;padding-bottom:9px;border-bottom:1px solid var(--line);font-size:14px}
+.last>span:first-child{flex:1;min-width:0}
+.quiet{margin:auto 0;padding:8px 0 24px}
+.quiet h1{margin:0 0 10px}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--page);flex:none}
+.tabs button{height:48px;text-align:center;font-size:14px;font-weight:500;color:var(--soft);position:relative}
+.tabs button[aria-selected=true]{color:var(--ink)}
+.tabs button[aria-selected=true]::before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--ink)}
+.tabs button:focus-visible{outline-offset:-4px}
+
+/* the day before: every answer with its share, drawn in fine lines */
+h2{font-size:20px;margin-top:10px}
+.shares{display:grid;gap:14px;margin-top:20px}
+.share .line{font-size:15px;color:var(--soft);line-height:1.3}
+.share.right .line{color:var(--ink);font-weight:500}
+.share .bar{height:9px;margin-top:6px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to right,var(--soft) 0 1px,transparent 1px 4px) left/var(--w) 100% no-repeat}
+.share.right .bar{background-image:repeating-linear-gradient(to right,var(--ink) 0 2px,transparent 2px 4px)}
+.tag{display:inline-block;margin-left:8px;padding:1px 6px;background:var(--moon);color:var(--on-ink);border-radius:1px;font-size:13px;font-weight:500}
+.share svg{width:13px;height:13px;margin-right:7px;fill:none;stroke:currentColor;stroke-width:2;vertical-align:-1px}
+.verdict{margin-top:22px;font-size:15px}.verdict b,.tag{font-weight:500}
+
+/* streaks: one line for every right answer in a row */
+.mystreak{display:flex;align-items:flex-end;gap:14px;margin-top:8px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.big{font-size:54px;font-weight:560;font-stretch:112%;letter-spacing:-.04em;line-height:.86}
+.tally{flex:1;height:40px;overflow:hidden;display:flex;gap:4px;align-items:stretch;justify-content:flex-start}
+.tally u{flex:none;width:2px;background:var(--moon)}
+.tally u.wait{background:repeating-linear-gradient(to bottom,var(--moon) 0 3px,transparent 3px 6px)}
+.table{margin-top:10px}
+.table li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.table li>span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table .tag{margin:0}
+
+@media (min-width:760px){
+  #today .answers{margin-top:auto}
+  #app{display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:176px auto 1fr;min-height:100%}
+  .tabs,.last,.phoneonly{display:none}
+  .sky{grid-column:2;grid-row:1;height:auto;border-left:1px solid var(--line)}
+  .view{padding:28px 32px}
+  #today{display:flex;grid-column:1;grid-row:1/4;padding:28px 36px 22px}
+  #before,#best{border-left:1px solid var(--line)}
+  #best{display:flex;grid-column:2;grid-row:2;padding:18px 24px 6px}
+  #before{display:flex;grid-column:2;grid-row:3;padding:12px 24px 16px}
+  h1{font-size:clamp(28px,3.7vw,42px);line-height:1.06;margin-top:16px;max-width:17em}
+  .answers{grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+  .answer{min-height:98px;padding:14px 22px;font-size:21px;align-content:center;row-gap:5px}
+  .answer em{grid-column:2;grid-row:2;text-align:left}.answer em:empty{display:none}
+  .say{margin-top:18px}
+  .quiet h1{max-width:13em}
+  .mystreak{margin-top:4px;padding-bottom:14px}.big{font-size:44px}.tally{height:33px}
+  .table{margin-top:0}.table li{padding:6px 0;font-size:14px}.table li:nth-child(n+4){display:none}.table li:last-child,.table li:nth-child(3){border:0}
+  #before h2{font-size:15px;font-weight:500;font-stretch:100%;letter-spacing:0;line-height:1.3;margin-top:6px}
+  #before .shares{gap:0;margin-top:6px}#before .share:not(.right){display:none}#before .bar{display:none}
+  .verdict{margin-top:4px;font-size:14px}
+  #before .quiet{margin:4px 0 0;padding:0;font-size:14px}
+}
+@media (max-width:759px) and (max-height:560px){.sky{height:56px}.answer{min-height:50px}.view{padding-top:12px}}
+@media (max-width:350px){.sky{height:58px}h1{font-size:21px}.view{padding-inline:16px}.answer{min-height:50px;padding-inline:12px;font-size:16px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div id="app" data-tab="today">
+  <div class="sky" aria-hidden="true"><svg viewBox="0 0 400 100" preserveAspectRatio="xMidYMax slice"></svg></div>
+  <section id="today" class="view" role="tabpanel" aria-label="Today"></section>
+  <section id="best" class="view" role="tabpanel" aria-label="Streaks"></section>
+  <section id="before" class="view" role="tabpanel" aria-label="The day before"></section>
+  <div class="tabs" role="tablist"><button role="tab" data-go="today">Today</button><button role="tab" data-go="before">Day before</button><button role="tab" data-go="best">Streaks</button></div>
+</div>
+<p class="sr" role="status" id="live"></p>
+<script>
+/*read: the state of the program, as app.rs writes it*/
+function read(state, YOU) {
+  const v = new DataView(state.buffer, state.byteOffset, state.byteLength), u16 = (p) => v.getUint16(p, true), hex = (p) => { let t = ''; for (let i = 0; i < 32; i++) t += state[p + i].toString(16).padStart(2, '0'); return t; };
+  const count = u16(32), people = u16(34), result = (n) => u16(1480 + (n % 2048) * 2), counted = (n) => result(n) >> 3;
+  const slot = (p) => { const lines = new TextDecoder().decode(state.subarray(p + 98, p + 98 + u16(p + 96))).split('\n'); return { ends: Number(v.getBigInt64(p, true)), number: u16(p + 8), stage: state[p + 10], right: state[p + 11], late: state[p + 12] === 1, many: [0, 1, 2, 3].map((i) => v.getUint32(p + 16 + i * 4, true)), q: lines[0], a: lines.slice(1, 5) }; };
+  const row = (i) => {
+    const p = 5576 + i * 48, older = u16(p + 40), newer = u16(p + 42), picks = state[p + 44]; let streak = u16(p + 32), best = u16(p + 34), right = u16(p + 36);
+    // the last two picks are not in the streak yet, because Fork can still take them back
+    const add = (n, pick, until) => { if (!n) return; if (count - n >= 2048) { streak = 0; return; } const r = result(n) & 7; if (r === pick + 1) { streak++; right++; best = Math.max(best, streak); } else if (r !== 0 && r !== 5) streak = 0; if (until > n && counted(until) !== counted(n)) streak = 0; };
+    add(older, picks & 15, newer - 1); add(newer, picks >> 4, count);
+    return { key: hex(p), streak, best, right, played: u16(p + 38), pick: (n) => n > 0 && n === newer ? picks >> 4 : n > 0 && n === older ? picks & 15 : -1 };
+  };
+  const rows = Array.from({ length: people }, (_, i) => row(i)), me = rows.find((r) => r.key === YOU) || null;
+  return { count, people, now: count ? slot(456) : null, before: count > 1 ? slot(968) : null, me, best: rows.filter((r) => r.best > 0).sort((a, b) => b.best - a.best || b.streak - a.streak) };
+}
+/*end*/
+const $ = (q) => document.querySelector(q), app = $('#app'), OPEN = 1, KNOWN = 2, BACK = 3, LETTERS = 'ABCD';
+let s = null, x = null, came = 0, sent = null, bad = '', drawn = '';
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) if (k !== null && k !== undefined) e.append(k); return e; };
+const icon = (d) => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); e.setAttribute('viewBox', '0 0 16 16'); e.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); e.append(p); return e; };
+const YES = 'M2 8.5 6.2 13 14 3.5', NO = 'M3 3l10 10M13 3 3 13', many = (n, one, more) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
+/* a test chain has its own clock. A live chain can be quiet for hours, so there the clock of this device goes on */
+const now = () => s.test ? s.time + (performance.now() - came) : Math.max(s.time, Date.now());
+const left = () => x && x.now ? Math.max(0, x.now.ends * 1000 - now()) : 0;
+const clock = (ms) => { const t = Math.ceil(ms / 1000), two = (n) => String(n).padStart(2, '0'); return `${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`; };
+const total = (q) => q.many.reduce((a, b) => a + b, 0);
+const closed = () => x.now.stage !== OPEN || left() <= 0;
+
+function today() {
+  const box = $('#today'), q = x.now; box.replaceChildren();
+  const quiet = (title, text) => box.append(el('div', 'quiet', el('h1', '', title), el('p', 'soft', text)));
+  if (!q) return quiet('The first question is on its way.', 'One question a day. Everybody gets one try.');
+  const pick = sent !== null ? sent : x.me ? x.me.pick(q.number) : -1, over = closed(), known = q.stage === KNOWN, back = q.stage === BACK;
+  if (!over && x.before && x.me && x.before.stage !== OPEN) box.append(lastDay());
+  box.append(el('p', 'line small soft', el('span', '', `Day ${q.number}`, x.me && x.me.streak ? el('span', 'phoneonly', `, streak ${x.me.streak}`) : null), over ? el('span', '', known ? 'Answer opened' : back ? 'Taken back' : 'Closed') : el('span', '', 'Closes in ', el('span', 'mono count', clock(left())))), el('h1', '', q.q));
+  const list = el('div', `answers${pick >= 0 ? ' has' : ''}`); if (!over && pick < 0) { list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Four answers'); }
+  q.a.forEach((a, i) => {
+    const mine = i === pick, right = known && i === q.right, free = !over && pick < 0, b = el(free ? 'button' : 'div', `answer${mine ? ' mine' : ''}${right ? ' right' : ''}${!free && !mine && !right ? ' off' : ''}`, el('i', '', LETTERS[i]), el('span', '', a));
+    b.append(el('em', '', ...(mine ? [known ? icon(right ? YES : NO) : null, 'Your answer'] : right ? [icon(YES), 'Right answer'] : [])));
+    if (free) { b.type = 'button'; b.addEventListener('click', () => take(i)); } list.append(b);
+  });
+  box.append(list, words(q, pick, over, known, back));
+}
+function words(q, pick, over, known, back) {
+  const p = el('p', 'say'), b = (t) => el('b', '', t), n = total(q);
+  if (bad) { p.classList.add('bad'); p.append(bad); return p; }
+  if (back) p.append(b('Fork took this question back.'), ' Every streak stays. ', ...(left() ? ['The next one comes in ', el('span', 'mono count', clock(left())), '.'] : ['The next one is on its way.']));
+  else if (known) p.append(b(pick < 0 ? (q.late ? 'You were not here, and it costs nothing.' : 'You missed this one.') : pick === q.right ? `Right. ${streakWords()}` : 'Not this time. A new streak starts with the next question.'), ` ${q.many[q.right].toLocaleString('en-US')} of ${n.toLocaleString('en-US')} had it.`);
+  else if (over) p.append(b('The day is over. The answer is on its way.'), ' Nobody loses a streak while we wait.');
+  else if (sent !== null && !(x.me && x.me.pick(q.number) >= 0)) p.append('Your answer goes into the next block.');
+  else if (pick >= 0) p.append(b('Your answer is in.'), ' The right one opens in ', el('span', 'mono count', clock(left())), '. ', el('br'), seen(n));
+  else p.append(b('One try. No change afterwards.'), ' ', s.left === 0 ? 'Your free actions for today are used up, so Fork asks before it uses fuel.' : n ? seen(n) : 'Be the first to answer.');
+  return p;
+}
+const seen = (n) => `${many(n, 'person', 'people')} answered. Every pick is in the blocks.`;
+const streakWords = () => x.me.streak === 1 ? 'Your streak starts.' : `${x.me.streak} in a row.`;
+function verdict(q) {
+  if (q.stage === BACK) return 'Fork took it back. Every streak stays.';
+  const pick = x.me ? x.me.pick(q.number) : -1;
+  return pick === q.right ? 'You were right.' : pick >= 0 ? `You said “${q.a[pick]}”.` : q.late ? 'It came late. Missing it costs nothing.' : x.me ? 'You missed it.' : '';
+}
+function lastDay() {
+  const q = x.before, pick = x.me.pick(q.number), b = el('button', 'last', el('span', '', el('span', 'soft', `Day ${q.number}: `), q.stage === BACK ? 'taken back, every streak stays' : pick === q.right ? 'you were right' : pick >= 0 ? `wrong, it was “${q.a[q.right]}”` : q.late ? 'came late, costs nothing' : `missed, it was “${q.a[q.right]}”`), el('span', 'soft', 'See'));
+  b.type = 'button'; b.addEventListener('click', () => go('before')); return b;
+}
+function before() {
+  const box = $('#before'), q = x.before; $('[data-go=before]').textContent = q ? `Day ${q.number}` : 'Day before'; box.replaceChildren();
+  if (!q) return box.append(el('p', 'small soft', 'Day before'), el('div', 'quiet', el('p', 'soft', 'The first answer opens when the first day is over.')));
+  const n = total(q), pick = x.me ? x.me.pick(q.number) : -1, back = q.stage === BACK; box.append(el('p', 'small soft', `Day ${q.number}`), el('h2', '', q.q));
+  if (!back) box.append(el('div', 'shares', ...q.a.map((a, i) => { const right = i === q.right, e = el('div', `share${right ? ' right' : ''}`, el('p', 'line', el('span', '', right ? icon(YES) : null, a, i === pick ? el('span', 'tag', 'You') : null), el('span', 'mono', q.many[i].toLocaleString('en-US'))), el('div', 'bar')); e.style.setProperty('--w', `${n ? q.many[i] / n * 100 : 0}%`); return e; })));
+  box.append(el('p', 'verdict', el('b', '', verdict(q)), back ? null : el('span', 'soft', ` ${q.many[q.right].toLocaleString('en-US')} of ${n.toLocaleString('en-US')} had it.`)));
+}
+function streaks() {
+  const box = $('#best'), n = x.me ? x.me.streak : 0, waits = x.now && x.now.stage === OPEN && (sent !== null || (x.me && x.me.pick(x.now.number) >= 0)); box.replaceChildren();
+  const tally = el('div', 'tally'); tally.setAttribute('aria-hidden', 'true'); for (let i = 0; i < Math.min(n, 60); i++) tally.append(el('u')); if (waits) tally.append(el('u', 'wait'));
+  box.append(el('p', 'line small soft', el('span', '', 'Your streak'), x.me && x.me.best ? el('span', '', `Best ${x.me.best}`) : null), el('div', 'mystreak', el('span', 'big', String(n)), tally));
+  if (!x.best.length) return box.append(el('p', 'small soft table', 'One line for every right answer in a row.'));
+  const list = el('ol', 'table'); list.setAttribute('aria-label', 'Best streaks'); let place = 0;
+  x.best.slice(0, 5).forEach((r, i) => { if (!i || x.best[i - 1].best !== r.best) place = i + 1; const you = r.key === fork.YOU, name = you ? 'You' : s.names[r.key] || `wallet ${r.key.slice(0, 6)}`; list.append(el('li', '', el('span', 'mono soft', String(place)), el('span', '', you ? el('span', 'tag', name) : name), el('span', '', el('span', 'soft small', r.streak === r.best ? 'still going ' : ''), el('span', 'mono', String(r.best))))); });
+  box.append(list);
+}
+async function take(i) {
+  if (sent !== null) return; const number = x.now.number; sent = i; bad = ''; draw(true); $('#live').textContent = `Your answer: ${x.now.a[i]}. It goes into the next block.`;
+  let r; try { r = await fork.act([5, number & 255, number >> 8, i]); } catch { r = { ok: false, say: '' }; }
+  if (x.now.number !== number) return; if (!r.ok) { sent = null; bad = r.say || 'Your answer did not go out. Try again.'; $('#live').textContent = bad; draw(true); const b = document.querySelectorAll('button.answer')[i]; if (b) b.focus(); }
+  else $('#live').textContent = 'Your answer is in.';
+}
+function go(tab) { app.dataset.tab = tab; for (const b of document.querySelectorAll('.tabs button')) { b.setAttribute('aria-selected', b.dataset.go === tab); b.tabIndex = b.dataset.go === tab ? 0 : -1; } }
+
+/* the sky: a moon that rises with the day and sets when it is over, behind hills of fine lines */
+(() => {
+  const g = $('.sky svg'), put = (tag, at) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); g.append(e); return e; };
+  for (let y = 3; y < 80; y += 2.4) put('path', { d: `M0 ${y}H400`, stroke: 'var(--ink)', 'stroke-width': .5, opacity: (.03 + (y / 80) ** 2 * .22).toFixed(3) });
+  put('circle', { class: 'moon', r: 16, fill: 'var(--ink)' });
+  // a hill is a few soft peaks. Its lines start at the ridge and lie down flat towards the valley, like raked sand
+  const hill = (peaks, foot, lines, light) => {
+    const top = (px) => peaks.reduce((h, [at, high, wide]) => h + high * Math.exp(-(((px - at) / wide) ** 2)), 0) + Math.sin(px / 19) * .7;
+    for (let i = 0; i < lines; i++) { const k = i / lines, flat = (1 - k) ** 1.5; let d = ''; for (let px = -4; px <= 404; px += 4) d += `${d ? 'L' : 'M'}${px} ${(foot - top(px - k * 26) * flat + k * 15 + Math.sin(px / 44 + k * 3) * k * 2).toFixed(1)}`; put('path', { d: i ? d : `${d}V130H-4Z`, fill: i ? 'none' : 'var(--page)', stroke: 'var(--ink)', 'stroke-width': i ? .5 : .8, opacity: i ? (light * (1 - k * .8)).toFixed(3) : 1 }); }
+  };
+  hill([[60, 17, 46], [186, 11, 40], [262, 19, 38], [372, 14, 40]], 78, 12, .3);
+  hill([[-6, 38, 62], [128, 13, 40], [330, 24, 60]], 86, 17, .5);
+  hill([[92, 9, 70], [232, 20, 62], [414, 34, 58]], 95, 18, .75);
+})();
+function moon() {
+  const day = x && x.now ? 1 - Math.min(1, left() / 864e5) : 1, wide = innerWidth >= 760, a = wide ? 118 : 50, b = wide ? 282 : 340, box = $('.sky'), high = Math.max(28, 125 - box.clientHeight * Math.min(400 / box.clientWidth, 100 / box.clientHeight));
+  $('.moon').style.transform = `translate(${(a + (b - a) * day).toFixed(1)}px,${(day >= 1 ? 118 : 66 - Math.sin(Math.PI * Math.min(1, day * .92 + .04)) * (66 - high)).toFixed(1)}px)`;
+}
+
+function draw(force) {
+  // only when something changed, so a button never disappears under a finger or loses the keyboard
+  const key = JSON.stringify([x.now, x.before, x.me, x.best.slice(0, 5), x.best.slice(0, 5).map((r) => s.names[r.key]), s.left === 0, sent, bad, x.now && closed()]); if (!force && key === drawn) return; drawn = key;
+  const at = [...document.querySelectorAll('button.answer')].indexOf(document.activeElement); today(); before(); streaks(); if (at >= 0) { const b = document.querySelectorAll('button.answer')[at]; if (b) b.focus(); }
+}
+fork.onState((n) => {
+  const y = read(n.state, fork.YOU); if (!s || s.time !== n.time) came = performance.now();
+  if (x && (x.now ? x.now.number : 0) !== (y.now ? y.now.number : 0)) { sent = null; bad = ''; $('#live').textContent = 'A new question is open.'; }
+  if (y.now && y.me && y.me.pick(y.now.number) >= 0) { sent = null; bad = ''; }
+  s = n; x = y; draw(); moon();
+});
+setInterval(() => { if (!x) return; const t = clock(left()); for (const e of document.querySelectorAll('.count')) if (e.textContent !== t) e.textContent = t; draw(); moon(); }, 250);
+for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => go(b.dataset.go));
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return; const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key], tab = e.target.closest('.tabs'), of = [...document.querySelectorAll(tab ? '.tabs button' : 'button.answer')], at = of.indexOf(document.activeElement);
+  // the arrows, 1 to 4 and A to D only go to an answer. Enter takes it, because there is no way back
+  let to = step ? (at < 0 ? 0 : (at + step + of.length) % of.length) : tab ? -1 : '1234'.indexOf(e.key) >= 0 ? '1234'.indexOf(e.key) : e.key.length === 1 ? 'abcd'.indexOf(e.key.toLowerCase()) : -1;
+  if (to >= 0 && of[to]) { e.preventDefault(); of[to].focus(); if (tab) go(of[to].dataset.go); }
+});
+go('today'); addEventListener('resize', moon);
+</script>
+</body>
+</html>

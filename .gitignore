@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+!chain/builds/out/
+.vercel
+.env*
+*.log
+*.tsbuildinfo
+.DS_Store
+next-env.d.ts
+chain/data/
+chain/test-data/
+target/
+test-data/
+test-pictures/

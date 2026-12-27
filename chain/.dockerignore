@@ -1,0 +1,13 @@
+*
+!server.mjs
+!package.json
+!lib
+!lib/**
+!engine.wasm
+!tools
+tools/*
+!tools/build.mjs
+!builds
+builds/*
+!builds/out
+!builds/out/**

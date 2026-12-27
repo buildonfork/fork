@@ -1,0 +1,36 @@
+{
+  "slug": "chess",
+  "name": "Chess",
+  "by": "Fork",
+  "asked": 1798362891000,
+  "idea": "Sit down at a board. Somebody will come.",
+  "about": "Chess on 64 boards. Every move is an action in a block, and the chain refuses every move that is not legal.",
+  "rules": [
+    "Your first move opens a board. Whoever answers it sits down on the other side.",
+    "All the rules of chess: castling, en passant, promotion, mate and stalemate.",
+    "A draw: both agree, 50 moves without a pawn or a capture, the same position three times, or nobody can mate anymore.",
+    "You have one day for every move. After that the other side can end the game and wins. Against a king alone it is a draw.",
+    "You can sit at three boards at once. When all 64 are taken, a board with fewer than four moves can be given away after an hour.",
+    "A game counts for the ladder when it ends on the board, or after five moves each. There are no prizes."
+  ],
+  "size": 61456,
+  "says": { "1": "opened a chess board", "2": "made a chess move", "3": "left a chess board", "4": "offered or took a draw", "5": "ended a chess game on time" },
+  "no": {
+    "2": "This game is not on the board anymore.",
+    "3": "This game is over.",
+    "4": "It is not your turn.",
+    "5": "Two others play on this board.",
+    "6": "You sit at three boards already. Finish one first.",
+    "7": "All 64 boards are taken right now. Come back a little later.",
+    "8": "This piece cannot go there.",
+    "9": "Your king would be in check.",
+    "10": "The day for this move is not over yet.",
+    "11": "It is your own turn.",
+    "12": "You already offered a draw.",
+    "13": "You cannot play against yourself.",
+    "14": "Nobody sits on the other side yet."
+  },
+  "height": { "phone": 720, "wide": 680 },
+  "keeper": null,
+  "try": []
+}

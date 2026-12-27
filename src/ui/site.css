@@ -1,0 +1,51 @@
+/* the header, the menu, the windows. Loaded after globals.css */
+.head .wrap{gap:14px 22px}.head .right{gap:12px}/* the one black button of the header: this is a launchpad */.btn.go{gap:0}.btn.go[aria-current]{background:none;color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}.go-w{white-space:pre}
+/* “Show the code”: one switch, off and on */
+.showcode{display:flex;align-items:center;position:relative}
+.sc-btn{display:flex;align-items:center;gap:10px;height:36px;font-size:14px;font-weight:500;white-space:nowrap;border-radius:2px}
+.sc-btn i,.menu-code i{position:relative;flex:none;width:36px;height:20px;border-radius:2px;background:var(--surface);box-shadow:inset 0 0 0 1px rgba(236,234,226,.44);transition:background .2s,box-shadow .2s}
+.sc-btn i::after,.menu-code i::after{content:"";position:absolute;left:4px;top:4px;width:13px;height:12px;border-radius:1px;background:var(--ink);transition:transform .24s var(--brake),background .2s}
+.sc-btn:hover i{background:#31312E}.menu-code[aria-checked=true] i,.sc-btn[aria-checked=true] i{background:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}.menu-code[aria-checked=true] i::after,.sc-btn[aria-checked=true] i::after{background:var(--on);transform:translateX(15px)}
+/* the hint, once. In a wide header it stands next to the switch. Without room it hangs from the header like a label, low enough to stay above the first line of every page */
+.sc-hint{font-size:14px;line-height:1;white-space:nowrap;color:var(--soft);padding-right:16px;margin-right:16px;border-right:1px solid rgba(236,234,226,.34);animation:sc-in .4s var(--brake)}
+@keyframes sc-in{from{opacity:0;transform:translateX(8px)}}@keyframes sc-down{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+@media(max-width:1419px){.sc-hint{position:absolute;right:0;top:calc(50% + var(--head)/2);margin:0;padding:0 10px;border:0;height:24px;line-height:24px;font-size:13px;font-weight:500;background:var(--ink);color:var(--on);border-radius:0 0 2px 2px;animation-name:sc-down;--on:var(--on-ink);--on2:#55534C;--soft:#55534C}.sc-hint[data-down]{visibility:hidden}}
+/* sample data, empty or error. Part of the header line and the footer line, so it can’t cover anything */
+.pdata{appearance:none;height:30px;max-width:130px;padding:0 24px 0 10px;border:0;border-radius:2px;font-size:13px;font-weight:500;line-height:30px;color:var(--soft);cursor:pointer;background:linear-gradient(45deg,transparent 50%,currentColor 50%) right 12px center/4px 4px no-repeat,linear-gradient(-45deg,transparent 50%,currentColor 50%) right 8px center/4px 4px no-repeat;box-shadow:inset 0 0 0 1px var(--line)}
+.pdata:hover{color:var(--ink);box-shadow:inset 0 0 0 1px rgba(236,234,226,.34)}.pdata option{color:var(--ink);background:var(--surface)}
+.pdata:not([data-mode=sample]){color:var(--on);background-color:var(--ink);--on:var(--on-ink);--on2:#55534C;--soft:#55534C}
+.foot .foot-pre{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding-top:16px;border-top:1px solid var(--line)}
+.stag{display:none;align-self:center;justify-self:start;width:max-content;padding:2px 8px;border-radius:2px;font-size:13px;font-weight:500;line-height:20px;letter-spacing:0;white-space:nowrap;color:var(--soft);box-shadow:inset 0 0 0 1px var(--line)}
+@media(max-width:599px){.pdata.in-head{display:none}.stag{display:inline-block}}
+/* on phones the switch lives in the menu, with a line that says what it does */
+.menu-code{display:none;justify-content:space-between;align-items:center;gap:20px;text-align:left;padding:14px 2px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:8px}.menu-code b{display:block;font-weight:500}.menu-code small{font-size:14px;color:var(--soft)}@media(max-width:760px){.menu-code{display:flex}}
+/* the menu on small screens */
+.menu-top{display:flex;height:var(--head);align-items:center;justify-content:space-between;flex:none}.menu-do{display:grid;gap:10px;margin-top:28px}.menu-pre{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--soft);margin-top:8px}
+/* windows live in the top layer of the browser: above every app, also in full screen */
+.veil,.menu{width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;color:var(--ink)}.veil::backdrop,.menu::backdrop,.notes::backdrop{display:none}
+@media(max-width:1080px){.go-w{display:none}}@media(max-width:480px){.head .find{display:none}}
+.notes{left:auto;top:auto;height:auto;margin:0;padding:0;border:0;background:none;color:inherit;overflow:visible;pointer-events:none}
+@media(max-width:760px){.head .wrap{gap:10px}.head .right{gap:6px}.sc-btn{gap:8px}.sc-btn i{width:32px;height:18px}.sc-btn i::after{width:11px;height:10px}.sc-btn[aria-checked=true] i::after{transform:translateX(13px)}.showcode{display:none}.veil{padding:12px}.dlg header{padding:16px 10px 0 20px}.dlg .in{padding:14px 20px 20px}}
+@media(max-width:359px){.head .find{display:none}}
+/* docs */
+.docs aside nav>div{display:grid;padding-bottom:16px}.docs aside nav b{font-size:14px;font-weight:500;padding:0 0 6px 12px}.docs aside{margin:-5px 0 0 -5px;padding:5px 5px 0}
+.paths{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 28px}.paths{margin-top:38px}.dbody>.soft{max-width:44em}.paths h2{font-size:24px}.paths section>p{font-size:15px}.dbody{max-width:860px}.dbody article>h2{max-width:17em}
+.prose b{font-weight:600}.docs .dbody article{scroll-margin-top:-56px}.dbody .hits{margin-top:30px}.dsearch input::-webkit-search-cancel-button{filter:grayscale(1) brightness(.4)}
+@media(max-width:1000px){.docs aside{margin:0;padding:0}.docs aside nav{gap:0}.docs aside nav>div{display:flex;padding:0}.docs aside nav b{display:none}}
+@media(max-width:760px){.paths{grid-template-columns:1fr;gap:30px}}
+/* the page of one app: the app first */
+.appp{padding-top:20px}.appp .crumb{margin-bottom:14px}.ap-big .star-win{min-height:clamp(520px,calc(100svh - 202px),940px)}
+.ap-info{display:grid;gap:16px}.ap-info h1{font-size:clamp(36px,4vw,64px)}.ap-info .row{margin:8px 0 12px}.ap-below{margin-top:clamp(40px,4.6vw,72px)}.ap-code{min-width:0}
+/* type an app */
+.bd{padding-top:clamp(24px,3vw,44px)}.bd .crumb{margin-bottom:20px}.bd-top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px clamp(28px,5vw,84px);align-items:end}.bd-top h1{font-size:clamp(42px,5vw,80px)}.bd-top .lead{margin-top:16px}
+.bd-go{align-items:center;gap:10px 18px;margin-top:12px}.bd-go .help{flex:1 1 260px;margin:0;max-width:34em;font-size:13px}.bd-h{font-size:22px;letter-spacing:-.02em;line-height:1.2}.bd .flip{margin-top:clamp(34px,4vw,58px)}
+.bd-pick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin-top:16px}.bd-pick button{display:grid;gap:4px;width:100%;border-radius:2px;font-size:15px;line-height:1.35}.bd-pick b{font-weight:500}.bd-pic{display:block;position:relative;aspect-ratio:4/3;background:var(--dark);padding:8px;border-radius:2px;margin-bottom:9px;transition:background .2s}.bd-pic .spic{position:relative}.bd-pick button:hover .bd-pic{background:#31312E}.bd-small{margin-top:26px;align-items:center}.bd .bd-small>span{width:auto;margin-right:6px}
+.bd .out{margin-top:clamp(34px,4vw,58px);scroll-margin-top:-26px}.bd-say{margin-bottom:14px}.bd .out .tools2{margin-bottom:12px}.bd .star-win{min-height:clamp(520px,calc(100svh - 280px),900px)}.bd .bd-pic .star-win{min-height:0}
+.bd-end{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:30px clamp(28px,5vw,84px);margin-top:30px}.bd-end .sugg{margin-top:12px}.bd-end .pub{margin-top:0}.bd-end .bd-h+p{margin-top:8px}
+@media(max-width:1000px){.bd-top,.bd-end{grid-template-columns:minmax(0,1fr)}.bd-pick{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.appp{padding-top:26px}.ap-big,.bd .out[data-star] .star{margin-inline:calc(6px - var(--pad))}.ap-big .star-win,.bd .star-win{min-height:max(440px,calc(100svh - var(--head) - 196px))}.bd-pick{gap:20px 12px}}
+/* explorer */
+.bhead .lead{margin-top:16px}.txs td{padding-block:12px;height:auto;min-height:54px}.txs .say{white-space:normal;min-width:15em}
+@media(max-width:760px){.txs .say{min-width:0}}
+/* on phones the counters and buttons are at the bottom, so short notes come from the top */
+@media(max-width:599px){html .notes,html body:has(.cbar) .notes{top:62px;bottom:auto}}

@@ -1,0 +1,7 @@
+[
+{"q":"How many strings does a violin have?","a":["Three","Four","Five","Six"],"right":1},
+{"q":"What is the capital of Japan?","a":["Tokyo","Osaka","Kyoto","Nagoya"],"right":0},
+{"q":"How many corners does a hexagon have?","a":["Four","Five","Six","Eight"],"right":2},
+{"q":"How many cards are in a standard deck without jokers?","a":["48","50","54","52"],"right":3},
+{"q":"How many keys does a standard piano have?","a":["76","88","92","100"],"right":1}
+]

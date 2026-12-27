@@ -1,0 +1,65 @@
+{
+ "slug": "daily-quiz",
+ "name": "Daily quiz",
+ "by": "Fork",
+ "idea": "One question a day. Everybody gets one try. Keep your streak.",
+ "about": "One question a day, one try for everybody, and a streak for every right answer in a row.",
+ "rules": [
+  "A new question opens every day at midnight UTC.",
+  "You have one try. It cannot be changed.",
+  "The right answer stays closed until the day is over.",
+  "A wrong answer or a missed day ends your streak.",
+  "A question that Fork takes back counts for nobody. If Fork is more than 12 hours late with one, missing it costs nothing.",
+  "There are 2,000 places. When all are taken, a new person gets the place of somebody who missed 14 questions."
+ ],
+ "size": 101576,
+ "says": {
+  "1": "wrote a part of the next question",
+  "2": "opened a new question",
+  "3": "opened the right answer",
+  "4": "took a question back",
+  "5": "answered the question"
+ },
+ "no": {
+  "2": "Only Fork can do this.",
+  "3": "This question is not open.",
+  "4": "This day is over. The next question is on its way.",
+  "5": "You already answered this question.",
+  "6": "All 2,000 places are taken right now. A place gets free when somebody misses 14 questions.",
+  "7": "The day is not over yet.",
+  "8": "This is not the answer that was put in when the question opened.",
+  "9": "The question before this one is still open."
+ },
+ "height": {
+  "phone": 590,
+  "wide": 560
+ },
+ "keeper": "quiz",
+ "asked": 1798362891000,
+ "try": [
+  {
+   "day": 0,
+   "data": "01000057686174206973206174207468652063656e746572206f66206f757220736f6c61722073797374656d3f0a546865204d6f6f6e0a5468652045617274680a5468652053756e0a4d617273"
+  },
+  {
+   "day": 0,
+   "data": "02c30b3fa7647e0604009cc8143be4bd23fd4dac7af910ba5ed9d7b4dc70866e4c"
+  },
+  {
+   "day": 1,
+   "data": "0302eeb5ed23e3d92ff3acf5418742a00474ad2d72fe85c7b5b86460ce24f57e44de"
+  },
+  {
+   "day": 1,
+   "data": "010000486f77206d616e7920646179732061726520746865726520696e206f6e65207765656b3f0a536576656e0a466976650a54656e0a5477656c7665"
+  },
+  {
+   "day": 1,
+   "data": "02aabc79adcb13ed556483f081a1c36d519c708b0951a598413eec06f58912efa3"
+  },
+  {
+   "day": 2,
+   "data": "0300403c24ab497bbdd5a2890c5d80b2dc2dd5dbfee84c3f28eb52af129792a065e1"
+  }
+ ]
+}

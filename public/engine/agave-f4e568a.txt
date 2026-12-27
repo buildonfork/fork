@@ -1,0 +1,4104 @@
+# From Agave, https://github.com/anza-xyz/agave, commit f4e568a131a0bd2b4e2e7323822c6d3678e0e05b.
+# Licensed under the Apache License 2.0, see /engine/AGAVE-LICENSE.txt
+# The first lines of four files, cut at 128 characters. After each name: first row here, number of rows.
+svm/src/transaction_processor.rs 0 1240
+runtime/src/bank.rs 1240 1500
+ledger/src/blockstore.rs 2740 1060
+entry/src/poh.rs 3800 296
+---
+#[cfg(feature = "dev-context-only-utils")]
+use qualifier_attr::{field_qualifiers, qualifiers};
+use {
+    crate::{
+        account_loader::{
+            AccountLoader, CheckedTransactionDetails, FeesOnlyTransaction, LoadedTransaction,
+            NoOpTransaction, TransactionCheckResult, TransactionLoadResult,
+            TransactionValidationResult, ValidatedTransactionDetails, fee_payer_load_filter,
+            load_transaction, validate_fee_payer,
+        },
+        account_overrides::AccountOverrides,
+        nonce_info::NonceInfo,
+        program_loader::{filter_executable_program_accounts, load_program_with_pubkey},
+        rollback_accounts::RollbackAccounts,
+        transaction_account_state_info::{
+            TransactionAccountStateInfo, get_uninitialized_accounts_size, verify_changes,
+        },
+        transaction_balances::{BalanceCollectionRoutines, BalanceCollector},
+        transaction_error_metrics::TransactionErrorMetrics,
+        transaction_execution_result::{
+            AccountsDeltas, ExecutedTransaction, TransactionExecutionDetails,
+        },
+        transaction_processing_result::{ProcessedTransaction, TransactionProcessingResult},
+    },
+    log::debug,
+    solana_account::{AccountSharedData, ReadableAccount, state_traits::StateMutWincode as _},
+    solana_clock::{Epoch, Slot},
+    solana_hash::Hash,
+    solana_instruction::TRANSACTION_LEVEL_STACK_HEIGHT,
+    solana_instruction_error::InstructionError,
+    solana_message::{
+        compiled_instruction::CompiledInstruction,
+        inner_instruction::{InnerInstruction, InnerInstructionsList},
+    },
+    solana_nonce::{
+        NONCED_TX_MARKER_IX_INDEX,
+        state::{DurableNonce, State as NonceState},
+        versions::Versions as NonceVersions,
+    },
+    solana_nonce_account::verify_nonce_account,
+    solana_program_runtime::{
+        execution_budget::{
+            SVMTransactionExecutionAndFeeBudgetLimits, SVMTransactionExecutionCost,
+        },
+        invoke_context::{EnvironmentConfig, InvokeContext},
+        program_cache::{
+            ebpp::EpochBoundaryPreparation,
+            entry::ProgramCacheEntry,
+            env::{ProgramRuntimeEnvironment, ProgramRuntimeEnvironments},
+            global::{Percent, ProgramCache, ProgramToLoad},
+            metrics::ProgramStatistics,
+            owner::ProgramCacheEntryOwner,
+            tx_batch::ProgramCacheForTxBatch,
+        },
+        solana_sbpf::{program::BuiltinProgram, vm::Config as VmConfig},
+        sysvar_cache::SysvarCache,
+    },
+    solana_pubkey::Pubkey,
+    solana_rent::Rent,
+    solana_svm_callback::{
+        AccountLoadCallback, InvokeContextCallback, TransactionProcessingCallback,
+    },
+    solana_svm_feature_set::SVMFeatureSet,
+    solana_svm_log_collector::LogCollector,
+    solana_svm_measure::{measure::Measure, measure_us},
+    solana_svm_timings::{ExecuteTimingType, ExecuteTimings},
+    solana_svm_transaction::{svm_message::SVMMessage, svm_transaction::SVMTransaction},
+    solana_svm_type_overrides::sync::{Arc, RwLock, RwLockReadGuard},
+    solana_transaction_context::{
+        DropOnBailOut,
+        transaction::{ComputeMeter, ExecutionRecord, TransactionContext},
+    },
+    solana_transaction_error::{TransactionError, TransactionResult},
+    std::{
+        collections::HashSet,
+        fmt::{Debug, Formatter},
+        rc::Rc,
+    },
+};
+
+/// A list of log messages emitted during a transaction
+pub type TransactionLogMessages = Vec<String>;
+
+/// The output of the transaction batch processor's
+/// `load_and_execute_sanitized_transactions` method.
+pub struct LoadAndExecuteSanitizedTransactionsOutput {
+    /// Error metrics for transactions that were processed.
+    pub error_metrics: TransactionErrorMetrics,
+    /// Timings for transaction batch execution.
+    pub execute_timings: ExecuteTimings,
+    /// Vector of results indicating whether a transaction was processed or
+    /// could not be processed. Note processed transactions can still have a
+    /// failure result meaning that the transaction will be rolled back.
+    pub processing_results: Vec<TransactionProcessingResult>,
+    /// Balances accumulated for TransactionStatusSender when
+    /// transaction balance recording is enabled.
+    pub balance_collector: Option<BalanceCollector>,
+}
+
+/// The result of a `replenish_program_cache` call.
+#[cfg_attr(feature = "dev-context-only-utils", qualifiers(pub))]
+#[derive(Default)]
+struct ReplenishProgramCacheResult {
+    /// Whether a program in the global cache was missed and therefore had to
+    /// be loaded.
+    loaded_missing: bool,
+    /// Whether a loaded program could not be assigned a slot in the global
+    /// cache while limiting program loads, meaning the batch must be aborted.
+    hit_max_limit: bool,
+}
+
+/// Configuration of the recording capabilities for transaction execution
+#[derive(Copy, Clone, Default)]
+pub struct ExecutionRecordingConfig {
+    pub enable_cpi_recording: bool,
+    pub enable_log_recording: bool,
+    pub enable_return_data_recording: bool,
+    pub enable_transaction_balance_recording: bool,
+}
+
+impl ExecutionRecordingConfig {
+    pub fn new_single_setting(option: bool) -> Self {
+        ExecutionRecordingConfig {
+            enable_return_data_recording: option,
+            enable_log_recording: option,
+            enable_cpi_recording: option,
+            enable_transaction_balance_recording: option,
+        }
+    }
+}
+
+/// Configurations for processing transactions.
+#[derive(Default)]
+pub struct TransactionProcessingConfig<'a> {
+    /// Encapsulates overridden accounts, typically used for transaction
+    /// simulation.
+    pub account_overrides: Option<&'a AccountOverrides>,
+    /// The maximum number of bytes that log messages can consume.
+    pub log_messages_bytes_limit: Option<usize>,
+    /// Whether to limit the number of programs loaded for the transaction
+    /// batch.
+    pub limit_to_load_programs: bool,
+    /// Recording capabilities for transaction execution.
+    pub recording_config: ExecutionRecordingConfig,
+    /// Should failing transactions within the batch be dropped (no fee charged
+    /// & not committed).
+    pub drop_on_failure: bool,
+    /// If any transaction in the batch is not committed then the entire batch
+    /// should not be committed.
+    ///
+    /// # Note
+    ///
+    /// Without `drop_on_failure` this flag will still allow processed but
+    /// failing transactions to be committed. If both flags are set then any
+    /// failing transaction will cause all transactions to be aborted.
+    pub all_or_nothing: bool,
+    /// Strictly require durable nonce accounts to have the canonical nonce account size.
+    ///
+    /// This is a leader-side filtering policy. It must not be enabled for replay.
+    pub strict_nonce_size_check: bool,
+    /// Do not commit unprocessable (no-op) transactions to the ledger.
+    ///
+    /// This is a leader-side filtering policy. It must not be enabled for replay.
+    pub drop_noop_transactions: bool,
+    /// Drops transactions which bailed out in the program runtime.
+    ///
+    /// This is a leader-side filtering policy. It must not be enabled for replay.
+    pub drop_bail_out_transactions: bool,
+}
+
+/// Runtime environment for transaction batch processing.
+pub struct TransactionProcessingEnvironment {
+    /// The blockhash to use for the transaction batch.
+    pub blockhash: Hash,
+    /// Lamports per signature that corresponds to this blockhash.
+    ///
+    /// Note: This value is primarily used for nonce accounts. If set to zero,
+    /// it will disable transaction fees. However, any non-zero value will not
+    /// change transaction fees. For this reason, it is recommended to use the
+    /// `fee_per_signature` field to adjust transaction fees.
+    pub blockhash_lamports_per_signature: u64,
+    /// The total stake for the current epoch.
+    pub epoch_total_stake: u64,
+    /// Runtime feature set to use for the transaction batch.
+    pub feature_set: SVMFeatureSet,
+    /// Program runtime environments for execution and deployment.
+    pub program_runtime_environments: ProgramRuntimeEnvironments,
+    /// Rent calculator to use for the transaction batch.
+    pub rent: Rent,
+}
+
+#[cfg(feature = "dev-context-only-utils")]
+pub fn get_mock_transaction_processing_environment() -> TransactionProcessingEnvironment {
+    TransactionProcessingEnvironment {
+        blockhash: Hash::default(),
+        blockhash_lamports_per_signature: 0,
+        epoch_total_stake: 0,
+        feature_set: SVMFeatureSet::default(),
+        program_runtime_environments: ProgramRuntimeEnvironments::mock(),
+        rent: Rent::default(),
+    }
+}
+
+#[cfg_attr(
+    feature = "dev-context-only-utils",
+    field_qualifiers(slot(pub), epoch(pub), sysvar_cache(pub))
+)]
+pub struct TransactionBatchProcessor {
+    /// Bank slot (i.e. block)
+    slot: Slot,
+
+    /// Bank epoch
+    epoch: Epoch,
+
+    /// SysvarCache is a collection of system variables that are
+    /// accessible from on chain programs. It is passed to SVM from
+    /// client code (e.g. Bank) and forwarded to process_message.
+    sysvar_cache: RwLock<SysvarCache>,
+
+    /// Anticipates the environments of the upcoming epoch
+    pub epoch_boundary_preparation: Arc<RwLock<EpochBoundaryPreparation>>,
+
+    /// Programs required for transaction batch processing
+    pub global_program_cache: Arc<RwLock<ProgramCache>>,
+
+    /// ProgramRuntimeEnvironment of the current epoch
+    pub program_runtime_environment: ProgramRuntimeEnvironment,
+
+    /// In the final slot of an epoch where we've activated a program runtime
+    /// feature, this override protects us from an `epoch_boundary_preparation`
+    /// environment that is outdated or otherwise incorrect.
+    deployment_env_override: Option<ProgramRuntimeEnvironment>,
+
+    /// Builtin program ids for this fork.
+    /// Used to see the `builtin_program_cache` between slots via
+    /// `new_from()`.
+    pub builtin_program_ids: RwLock<HashSet<Pubkey>>,
+
+    /// Cached ProgramCacheForTxBatch pre-populated with builtin entries.
+    /// Populated once per slot in `new_from()` from the global program cache.
+    ///
+    /// Keeping a dedicated builtin program cache for each slot:
+    ///
+    /// - Protects different forks from extracting the another fork's version
+    ///   of a builtin that may have been recently enabled or migrated to Core
+    ///   BPF.
+    /// - Avoids re-acquiring the lock and re-running extract() on every batch.
+    builtin_program_cache: RwLock<ProgramCacheForTxBatch>,
+
+    execution_cost: SVMTransactionExecutionCost,
+}
+
+impl Debug for TransactionBatchProcessor {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransactionBatchProcessor")
+            .field("slot", &self.slot)
+            .field("epoch", &self.epoch)
+            .field("sysvar_cache", &self.sysvar_cache)
+            .field("global_program_cache", &self.global_program_cache)
+            .finish()
+    }
+}
+
+impl Default for TransactionBatchProcessor {
+    fn default() -> Self {
+        Self {
+            slot: Slot::default(),
+            epoch: Epoch::default(),
+            sysvar_cache: RwLock::<SysvarCache>::default(),
+            epoch_boundary_preparation: Arc::new(RwLock::new(EpochBoundaryPreparation::default())),
+            global_program_cache: Arc::new(RwLock::new(ProgramCache::new(Slot::default()))),
+            program_runtime_environment: ProgramRuntimeEnvironment::from(
+                BuiltinProgram::new_loader(VmConfig::default()),
+            ),
+            deployment_env_override: None,
+            builtin_program_ids: RwLock::new(HashSet::new()),
+            builtin_program_cache: RwLock::new(ProgramCacheForTxBatch::new(Slot::default())),
+            execution_cost: SVMTransactionExecutionCost::default(),
+        }
+    }
+}
+
+impl TransactionBatchProcessor {
+    /// Create a new, uninitialized `TransactionBatchProcessor`.
+    ///
+    /// In this context, uninitialized means that the `TransactionBatchProcessor`
+    /// has been initialized with an empty program cache. The cache contains no
+    /// programs (including builtins).
+    ///
+    /// When using this method, it's advisable to call `add_builtin` to
+    /// configure the cache before using the processor.
+    pub fn new_uninitialized(slot: Slot, epoch: Epoch) -> Self {
+        let epoch_boundary_preparation =
+            Arc::new(RwLock::new(EpochBoundaryPreparation::new(epoch)));
+        Self {
+            slot,
+            epoch,
+            epoch_boundary_preparation,
+            global_program_cache: Arc::new(RwLock::new(ProgramCache::new(slot))),
+            builtin_program_cache: RwLock::new(ProgramCacheForTxBatch::new(slot)),
+            ..Self::default()
+        }
+    }
+
+    /// Create a new `TransactionBatchProcessor`.
+    ///
+    /// The created processor's program cache is initialized with the provided
+    /// loaders. If any loaders are omitted, a default "empty"
+    /// loader (no syscalls) will be used.
+    ///
+    /// The cache will still not contain any builtin programs. It's advisable to
+    /// call `add_builtin` to add the required builtins before using the processor.
+    #[cfg(feature = "dev-context-only-utils")]
+    pub fn new(
+        slot: Slot,
+        epoch: Epoch,
+        program_runtime_environment: Option<ProgramRuntimeEnvironment>,
+    ) -> Self {
+        let mut processor = Self::new_uninitialized(slot, epoch);
+        let empty_loader = || ProgramRuntimeEnvironment::from(BuiltinProgram::new_mock());
+        processor
+            .global_program_cache
+            .write()
+            .unwrap()
+            .latest_root_slot = processor.slot;
+        processor
+            .epoch_boundary_preparation
+            .write()
+            .unwrap()
+            .upcoming_epoch = processor.epoch;
+        processor.program_runtime_environment =
+            program_runtime_environment.unwrap_or(empty_loader());
+        processor
+    }
+
+    /// Create a new `TransactionBatchProcessor` from the current instance, but
+    /// with the provided slot and epoch.
+    ///
+    /// * Inherits the program cache and builtin program ids from the current
+    ///   instance.
+    /// * Resets the sysvar cache.
+    pub fn new_from(&self, slot: Slot, epoch: Epoch) -> Self {
+        let builtin_program_ids = self.builtin_program_ids.read().unwrap().clone();
+        let environments = self.program_runtime_environment.clone();
+
+        // Pre-populate the builtin program cache from the global cache.
+        // This is done once per block rather than once per batch.
+        //
+        // Note: Only the builtins already-listed in this slot's builtin program
+        // IDs can be extracted from the global program cache. This is important
+        // for cross-fork extraction when a builtin may be activated for the
+        // first time or migrated to Core BPF.
+        //
+        // The `builtin_program_ids` on the batch processor are effectively a
+        // guard against cross-fork extraction:
+        //
+        // - If a builtin appears in one fork's `builtin_program_ids`, it will
+        //   never be extracted by a fork whose `builtin_program_ids` _doesn't_
+        //   have it.
+        // - If a builtin is removed from one fork's `builtin_program_ids`, it
+        //   may still be extracted on another fork whose `builtin_program_ids`
+        //   still has it.
+        //
+        // `builtin_program_ids` seeds the `builtin_program_cache` below, which
+        // ensures only non-cached program IDs are extracted from the global
+        // program cache during `replenish_program_cache`.
+        let mut builtin_program_cache = ProgramCacheForTxBatch::new(slot);
+        let mut search_for: Vec<ProgramToLoad> = builtin_program_ids
+            .iter()
+            .map(|program_id| ProgramToLoad {
+                program_id,
+                loader: ProgramCacheEntryOwner::NativeLoader,
+                deployment_slot: 0,
+            })
+            .collect();
+        self.global_program_cache.read().unwrap().extract(
+            &mut search_for,
+            &mut builtin_program_cache,
+            &environments,
+            false,
+            false,
+        );
+
+        // Every registered builtin must be present in the global program cache,
+        // since `add_builtin` writes both together.
+        debug_assert!(
+            search_for.is_empty(),
+            "builtin(s) registered on this fork but missing from the global program cache: \
+             {search_for:?}"
+        );
+
+        Self {
+            slot,
+            epoch,
+            sysvar_cache: RwLock::<SysvarCache>::default(),
+            epoch_boundary_preparation: self.epoch_boundary_preparation.clone(),
+            global_program_cache: self.global_program_cache.clone(),
+            program_runtime_environment: environments,
+            deployment_env_override: None,
+            builtin_program_ids: RwLock::new(builtin_program_ids),
+            builtin_program_cache: RwLock::new(builtin_program_cache),
+            execution_cost: self.execution_cost,
+        }
+    }
+
+    /// Sets the base execution cost for the transactions that this instance of transaction processor
+    /// will execute.
+    pub fn set_execution_cost(&mut self, cost: SVMTransactionExecutionCost) {
+        self.execution_cost = cost;
+    }
+
+    /// Updates the environments when entering a new Epoch.
+    pub fn set_program_runtime_environment(&mut self, new_environment: ProgramRuntimeEnvironment) {
+        // First update the environment only if it is different
+        if *self.program_runtime_environment != *new_environment {
+            self.program_runtime_environment = new_environment;
+        }
+        // Then try to consolidate with the upcoming environment (to reuse the address)
+        if let Some(upcoming_environment) = &self
+            .epoch_boundary_preparation
+            .read()
+            .unwrap()
+            .upcoming_environment
+        {
+            let upcoming_environment = ProgramRuntimeEnvironment::clone(upcoming_environment);
+            if self.program_runtime_environment != upcoming_environment
+                && *self.program_runtime_environment == *upcoming_environment
+            {
+                // Use the prediction if equal but not identical
+                self.program_runtime_environment = upcoming_environment;
+            }
+        }
+    }
+
+    /// Returns the current environments depending on the given epoch
+    /// Returns None if the call could result in a deadlock
+    pub fn program_runtime_environment_for_epoch(&self, epoch: Epoch) -> ProgramRuntimeEnvironment {
+        self.epoch_boundary_preparation
+            .read()
+            .unwrap()
+            .get_upcoming_environment_for_epoch(epoch)
+            .unwrap_or_else(|| ProgramRuntimeEnvironment::clone(&self.program_runtime_environment))
+    }
+
+    pub fn deployment_env_override(&self) -> Option<&ProgramRuntimeEnvironment> {
+        self.deployment_env_override.as_ref()
+    }
+
+    pub fn set_deployment_env_override(&mut self, environment: ProgramRuntimeEnvironment) {
+        self.deployment_env_override = Some(environment);
+    }
+
+    pub fn sysvar_cache(&self) -> RwLockReadGuard<'_, SysvarCache> {
+        self.sysvar_cache.read().unwrap()
+    }
+
+    /// Main entrypoint to the SVM.
+    pub fn load_and_execute_sanitized_transactions<
+        CB: TransactionProcessingCallback + InvokeContextCallback,
+    >(
+        &self,
+        callbacks: &CB,
+        sanitized_txs: &[impl SVMTransaction],
+        check_results: Vec<TransactionCheckResult>,
+        environment: &TransactionProcessingEnvironment,
+        config: &TransactionProcessingConfig,
+    ) -> LoadAndExecuteSanitizedTransactionsOutput {
+        // If `check_results` does not have the same length as `sanitized_txs`,
+        // transactions could be truncated as a result of `.iter().zip()` in
+        // many of the below methods.
+        // See <https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.zip>.
+        debug_assert_eq!(
+            sanitized_txs.len(),
+            check_results.len(),
+            "Length of check_results does not match length of sanitized_txs"
+        );
+
+        // Initialize metrics.
+        let mut error_metrics = TransactionErrorMetrics::default();
+        let mut execute_timings = ExecuteTimings::default();
+        let mut processing_results = Vec::with_capacity(sanitized_txs.len());
+
+        // Determine a capacity for the internal account cache. This
+        // over-allocates but avoids ever reallocating, and spares us from
+        // deduplicating the account keys lists.
+        let account_keys_in_batch = sanitized_txs.iter().map(|tx| tx.account_keys().len()).sum();
+
+        // Create the account loader, which wraps all external account fetching.
+        let mut account_loader = AccountLoader::new_with_loaded_accounts_capacity(
+            config.account_overrides,
+            callbacks,
+            &environment.feature_set,
+            account_keys_in_batch,
+        );
+
+        // Create the transaction balance collector if recording is enabled.
+        let mut balance_collector = config
+            .recording_config
+            .enable_transaction_balance_recording
+            .then(|| BalanceCollector::new_with_transaction_count(sanitized_txs.len()));
+
+        // Clone the batch-local program cache (builtins already populated in new_from()).
+        // User-deployed programs are loaded per-transaction via replenish_program_cache
+        // in the transaction loop below.
+        let mut program_cache_for_tx_batch = self.builtin_program_cache.read().unwrap().clone();
+
+        let (mut load_us, mut execution_us): (u64, u64) = (0, 0);
+        let sysvar_cache = self.sysvar_cache();
+
+        let mut loaded_missing = false;
+
+        // Validate, execute, and collect results from each transaction in order.
+        // Transactions must be executed in order, because transactions
+        // in the same batch may modify the same accounts. Transaction order is
+        // preserved within entries written to the ledger.
+        for (tx, check_result) in sanitized_txs.iter().zip(check_results) {
+            let (validate_result, validate_fees_us) = measure_us!(match check_result {
+                Ok(tx_details) => Self::validate_transaction_nonce_and_fee_payer(
+                    &mut account_loader,
+                    tx,
+                    tx_details,
+                    &environment.blockhash,
+                    environment.blockhash_lamports_per_signature,
+                    &environment.rent,
+                    config.strict_nonce_size_check,
+                    &mut error_metrics,
+                ),
+                Err(e) => TransactionValidationResult::Unprocessable(e),
+            });
+            execute_timings
+                .saturating_add_in_place(ExecuteTimingType::ValidateFeesUs, validate_fees_us);
+
+            let (load_result, single_load_us) = measure_us!(load_transaction(
+                &mut account_loader,
+                tx,
+                validate_result,
+                &mut error_metrics,
+            ));
+            load_us = load_us.saturating_add(single_load_us);
+
+            let ((), collect_balances_us) =
+                measure_us!(balance_collector.collect_pre_balances(&mut account_loader, tx));
+            execute_timings
+                .saturating_add_in_place(ExecuteTimingType::CollectBalancesUs, collect_balances_us);
+
+            let (processing_result, single_execution_us) = measure_us!(match load_result {
+                // Unprocessable transactions always result in an error
+                TransactionLoadResult::Unprocessable(e) => Err(e),
+
+                // Validation failures that would be no-ops become errors with `drop_on_failure` or
+                // `drop_noop_transactions`. These may be produced by SIMD-0290 (fee-payer failure)
+                // or SIMD-0297 (nonce failure), but are dropped during block production to avoid commit.
+                TransactionLoadResult::NoOp(NoOpTransaction {
+                    validation_error: e,
+                    ..
+                }) if config.drop_on_failure || config.drop_noop_transactions => Err(e),
+
+                // SIMD-0290 (fee-payer failure) or SIMD-0297 (nonce failure) is a non-error no-op on replay
+                TransactionLoadResult::NoOp(no_op_tx) =>
+                    Ok(ProcessedTransaction::NoOp(Box::new(no_op_tx))),
+
+                // Loading failures that would be fee-only become errors with `drop_on_failure`
+                TransactionLoadResult::FeesOnly(FeesOnlyTransaction { load_error: e, .. })
+                    if config.drop_on_failure =>
+                    Err(e),
+
+                // Transactions that fail at account loading charge fees and roll nonces
+                TransactionLoadResult::FeesOnly(fees_only_tx) => {
+                    account_loader
+                        .update_accounts_for_failed_tx(&fees_only_tx.rollback_accounts, self.slot);
+                    Ok(ProcessedTransaction::FeesOnly(Box::new(fees_only_tx)))
+                }
+
+                // Transaction is able to be executed
+                TransactionLoadResult::Loaded(loaded_transaction) => {
+                    let (missing_programs, filter_executable_us) =
+                        measure_us!(filter_executable_program_accounts(
+                            &account_loader,
+                            &program_cache_for_tx_batch,
+                            tx.account_keys().iter(),
+                        ));
+                    execute_timings.saturating_add_in_place(
+                        ExecuteTimingType::FilterExecutableUs,
+                        filter_executable_us,
+                    );
+
+                    let (replenish_result, program_cache_us) = measure_us!(
+                        self.replenish_program_cache(
+                            &account_loader,
+                            missing_programs,
+                            environment
+                                .program_runtime_environments
+                                .get_env_for_execution(),
+                            &mut program_cache_for_tx_batch,
+                            &mut execute_timings,
+                            config.limit_to_load_programs,
+                            true, // increment_usage_counter
+                        )
+                    );
+                    execute_timings.saturating_add_in_place(
+                        ExecuteTimingType::ProgramCacheUs,
+                        program_cache_us,
+                    );
+
+                    if replenish_result.hit_max_limit {
+                        return LoadAndExecuteSanitizedTransactionsOutput {
+                            error_metrics,
+                            execute_timings,
+                            processing_results: (0..sanitized_txs.len())
+                                .map(|_| Err(TransactionError::ProgramCacheHitMaxLimit))
+                                .collect(),
+                            // If we abort the batch and balance recording is enabled, no balances should be
+                            // collected. If this is a leader thread, no batch will be committed.
+                            balance_collector: None,
+                        };
+                    }
+                    loaded_missing |= replenish_result.loaded_missing;
+
+                    let executed_tx = self.execute_loaded_transaction(
+                        callbacks,
+                        tx,
+                        &sysvar_cache,
+                        loaded_transaction,
+                        &mut execute_timings,
+                        &mut error_metrics,
+                        &mut program_cache_for_tx_batch,
+                        environment,
+                        config,
+                    );
+
+                    match (
+                        &executed_tx.execution_details.status,
+                        config.drop_on_failure,
+                    ) {
+                        // Successful transactions need to update the account loader cache as future
+                        // transactions in the batch may depend on them.
+                        (Ok(_), _) => {
+                            account_loader.update_accounts_for_successful_tx(
+                                tx,
+                                &executed_tx.loaded_transaction.accounts,
+                                &executed_tx.loaded_transaction.touched_flags,
+                                self.slot,
+                            );
+                            // Also update local program cache with modifications made by the
+                            // transaction, if it executed successfully.
+                            program_cache_for_tx_batch.merge(&executed_tx.programs_modified_by_tx);
+
+                            Ok(ProcessedTransaction::Executed(Box::new(executed_tx)))
+                        }
+                        // Bail-out is a leader-side condition; a follower
+                        // replaying a block should never see it.
+                        (
+                            Err(TransactionError::InstructionError(_, InstructionError::BailOut)),
+                            _,
+                        ) => {
+                            debug_assert!(config.drop_bail_out_transactions);
+                            Err(TransactionError::BailOut)
+                        }
+                        // If the transaction failed & drop on failure is set then we don't want to
+                        // update the accounts as this transaction will be dropped from the batch.
+                        (Err(err), true) => Err(err.clone()),
+                        // Unsuccessful transactions will still update rollback accounts (fee payer,
+                        // nonce, etc).
+                        (Err(_), false) => {
+                            account_loader.update_accounts_for_failed_tx(
+                                &executed_tx.loaded_transaction.rollback_accounts,
+                                self.slot,
+                            );
+
+                            Ok(ProcessedTransaction::Executed(Box::new(executed_tx)))
+                        }
+                    }
+                }
+            });
+            execution_us = execution_us.saturating_add(single_execution_us);
+
+            let ((), collect_balances_us) =
+                measure_us!(balance_collector.collect_post_balances(&mut account_loader, tx));
+            execute_timings
+                .saturating_add_in_place(ExecuteTimingType::CollectBalancesUs, collect_balances_us);
+
+            // If this is an all or nothing batch and we failed to process this transaction then we
+            // must abort all prior/remaining transactions.
+            if config.all_or_nothing && processing_result.is_err() {
+                // Abort prior transactions.
+                for res in processing_results.iter_mut() {
+                    *res = Err(TransactionError::CommitCancelled);
+                }
+
+                // Preserve the failure that triggered the batch to abort.
+                processing_results.push(processing_result);
+
+                // Abort remaining transactions.
+                processing_results.extend(
+                    (0..sanitized_txs.len() - processing_results.len())
+                        .map(|_| Err(TransactionError::CommitCancelled)),
+                );
+
+                return LoadAndExecuteSanitizedTransactionsOutput {
+                    error_metrics,
+                    execute_timings,
+                    processing_results,
+                    // If we abort the batch and balance recording is enabled, no balances should be
+                    // collected. If this is a leader thread, no batch will be committed.
+                    balance_collector: None,
+                };
+            }
+
+            processing_results.push(processing_result);
+        }
+
+        // Skip eviction when there's no chance this particular tx batch has increased the size of
+        // ProgramCache entries. Note that loaded_missing is deliberately defined, so that there's
+        // still at least one other batch, which will evict the program cache, even after the
+        // occurrences of cooperative loading.
+        if loaded_missing || program_cache_for_tx_batch.merged_modified() {
+            // NOTE: this is a percentage; do not set above 100.
+            const SHRINK_LOADED_PROGRAMS_TO_PERCENTAGE: Percent = 90;
+            self.global_program_cache
+                .write()
+                .unwrap()
+                .evict_using_random_selection(SHRINK_LOADED_PROGRAMS_TO_PERCENTAGE, self.slot);
+        }
+
+        debug!(
+            "load: {}us execute: {}us txs_len={}",
+            load_us,
+            execution_us,
+            sanitized_txs.len(),
+        );
+        execute_timings.saturating_add_in_place(ExecuteTimingType::LoadUs, load_us);
+        execute_timings.saturating_add_in_place(ExecuteTimingType::ExecuteUs, execution_us);
+
+        if let Some(ref balance_collector) = balance_collector {
+            debug_assert!(balance_collector.lengths_match_expected(sanitized_txs.len()));
+        }
+
+        LoadAndExecuteSanitizedTransactionsOutput {
+            error_metrics,
+            execute_timings,
+            processing_results,
+            balance_collector,
+        }
+    }
+
+    fn validate_transaction_nonce_and_fee_payer<CB: TransactionProcessingCallback>(
+        account_loader: &mut AccountLoader<CB>,
+        message: &impl SVMMessage,
+        checked_details: CheckedTransactionDetails,
+        environment_blockhash: &Hash,
+        next_lamports_per_signature: u64,
+        rent: &Rent,
+        strict_nonce_size_check: bool,
+        error_counters: &mut TransactionErrorMetrics,
+    ) -> TransactionValidationResult {
+        let CheckedTransactionDetails {
+            nonce_address,
+            compute_budget_and_limits,
+        } = checked_details;
+
+        // If this is a nonce transaction, validate the nonce info.
+        // This must be done for every transaction because the nonce account
+        // may have changed due to use, authorization, or deallocation.
+        let nonce_info = if let Some(ref nonce_address) = nonce_address {
+            let next_durable_nonce = DurableNonce::from_blockhash(environment_blockhash);
+            let nonce_result = Self::validate_transaction_nonce(
+                account_loader,
+                message,
+                nonce_address,
+                &next_durable_nonce,
+                next_lamports_per_signature,
+                strict_nonce_size_check,
+                error_counters,
+            );
+
+            match nonce_result {
+                Ok(nonce_info) => Some(nonce_info),
+                Err(e) => return TransactionValidationResult::Unprocessable(e),
+            }
+        } else {
+            None
+        };
+
+        let is_blockhash_transaction = nonce_info.is_none();
+
+        // Now validate the fee-payer for the transaction unconditionally.
+        let fee_payer_result = Self::validate_transaction_fee_payer(
+            account_loader,
+            message,
+            nonce_info,
+            compute_budget_and_limits,
+            rent,
+            error_counters,
+        );
+
+        // With SIMD-0290 enabled, a blockhash transaction with an invalid fee-payer can
+        // be processed as a no-op. However, nonce transactions must ALWAYS be discarded,
+        // regardless of whether they use a standard or nonce-based fee-payer.
+        // Fee-payer failure for nonces will be handled the same as nonce failures
+        // themselves when we implement SIMD-0297.
+        let allow_noop =
+            account_loader.feature_set.relax_fee_payer_constraint && is_blockhash_transaction;
+
+        match fee_payer_result {
+            Ok(details) => TransactionValidationResult::Loadable(details),
+            Err(e) if allow_noop => {
+                // Per SIMD-0290, we report the maximum allowed compute and data usage.
+                // In essence the intent is if you pack a block with n non-paying transactions,
+                // you could have packed n or more of the same paying transactions, rather than
+                // being able to pack some multiple more non-paying than paying.
+                TransactionValidationResult::NoOp(NoOpTransaction {
+                    validation_error: e,
+                    fee_payer_balance: None,
+                    compute_unit_limit: compute_budget_and_limits.budget.compute_unit_limit,
+                    loaded_accounts_bytes_limit: compute_budget_and_limits
+                        .loaded_accounts_data_size_limit,
+                    nonce_address,
+                })
+            }
+            Err(e) => TransactionValidationResult::Unprocessable(e),
+        }
+    }
+
+    // Loads transaction fee payer, calculates transaction fees, and deducts
+    // them from the fee payer balance. If the account is not found or has
+    // insufficient funds, an error is returned.
+    fn validate_transaction_fee_payer<CB: TransactionProcessingCallback>(
+        account_loader: &mut AccountLoader<CB>,
+        message: &impl SVMMessage,
+        nonce_info: Option<NonceInfo>,
+        compute_budget_and_limits: SVMTransactionExecutionAndFeeBudgetLimits,
+        rent: &Rent,
+        error_counters: &mut TransactionErrorMetrics,
+    ) -> TransactionResult<ValidatedTransactionDetails> {
+        let fee_payer_address = message.fee_payer();
+
+        // The load filter lets accounts-db skip reading the data of accounts that cannot be
+        // fee-payers. A nonexistent fee-payer is reported as invalid.
+        let Some(mut loaded_fee_payer) =
+            account_loader.preload_required_account(fee_payer_address, fee_payer_load_filter)
+        else {
+            error_counters.invalid_account_for_fee += 1;
+            return Err(TransactionError::InvalidAccountForFee);
+        };
+
+        let fee_payer_index = 0;
+        validate_fee_payer(
+            &mut loaded_fee_payer.account,
+            fee_payer_index,
+            error_counters,
+            rent,
+            compute_budget_and_limits.fee_details.total_fee(),
+        )?;
+
+        // Capture fee-subtracted fee payer account and next nonce account state
+        // to commit if transaction execution fails.
+        let rollback_accounts = RollbackAccounts::new(
+            nonce_info,
+            *fee_payer_address,
+            loaded_fee_payer.account.clone(),
+        );
+
+        Ok(ValidatedTransactionDetails {
+            fee_details: compute_budget_and_limits.fee_details,
+            rollback_accounts,
+            loaded_accounts_bytes_limit: compute_budget_and_limits.loaded_accounts_data_size_limit,
+            compute_budget: compute_budget_and_limits.budget,
+            loaded_fee_payer_account: loaded_fee_payer,
+        })
+    }
+
+    fn validate_transaction_nonce<CB: AccountLoadCallback>(
+        account_loader: &mut AccountLoader<CB>,
+        message: &impl SVMMessage,
+        nonce_address: &Pubkey,
+        next_durable_nonce: &DurableNonce,
+        next_lamports_per_signature: u64,
+        strict_nonce_size_check: bool,
+        error_counters: &mut TransactionErrorMetrics,
+    ) -> TransactionResult<NonceInfo> {
+        // If the nonce has been used in this batch already, we must drop the transaction.
+        // This is the same as if it was used in different batches in the same slot.
+        // It is possible that the nonce account was used, closed, closed and reopened, closed and
+        // spoofed by a non-system program, or had its authority changed. Such a transaction cannot
+        // be processed, even as fee-only.
+
+        // Check if nonce is writable after write-lock demotion, which runtime may not enforce.
+        if !message
+            .account_keys()
+            .iter()
+            .position(|key| key == nonce_address)
+            .is_some_and(|index| message.is_writable(index))
+        {
+            error_counters.blockhash_not_found += 1;
+            return Err(TransactionError::BlockhashNotFound);
+        }
+
+        let Some(mut nonce_account) = account_loader
+            .load_account(nonce_address)
+            .map(|loaded| loaded.account)
+        else {
+            error_counters.account_not_found += 1;
+            return Err(TransactionError::AccountNotFound);
+        };
+
+        if strict_nonce_size_check && nonce_account.data().len() != NonceState::size() {
+            error_counters.blockhash_not_found += 1;
+            return Err(TransactionError::BlockhashNotFound);
+        }
+
+        // This function verifies:
+        // * Nonce account owner is SystemProgram
+        // * Nonce account parses as State::Initialized
+        // * Stored durable nonce matches the message blockhash
+        let Some(nonce_data) = verify_nonce_account(&nonce_account, message.recent_blockhash())
+        else {
+            error_counters.blockhash_not_found += 1;
+            return Err(TransactionError::BlockhashNotFound);
+        };
+
+        // We must still check that the nonce account is usable and that its authority has signed.
+        let nonce_can_be_advanced = &nonce_data.durable_nonce != next_durable_nonce;
+        let nonce_authority_is_valid = message
+            .get_ix_signers(NONCED_TX_MARKER_IX_INDEX as usize)
+            .any(|signer| signer == &nonce_data.authority);
+
+        if nonce_can_be_advanced && nonce_authority_is_valid {
+            let next_nonce_state = NonceState::new_initialized(
+                &nonce_data.authority,
+                *next_durable_nonce,
+                next_lamports_per_signature,
+            );
+            nonce_account
+                .set_state(&NonceVersions::new(next_nonce_state))
+                .expect("Serializing into a validated nonce account cannot fail");
+
+            Ok(NonceInfo::new(*nonce_address, nonce_account))
+        } else {
+            error_counters.blockhash_not_found += 1;
+            Err(TransactionError::BlockhashNotFound)
+        }
+    }
+
+    #[cfg_attr(feature = "dev-context-only-utils", qualifiers(pub))]
+    fn replenish_program_cache<CB: AccountLoadCallback>(
+        &self,
+        account_loader: &AccountLoader<CB>,
+        mut missing_programs: Vec<ProgramToLoad>,
+        program_runtime_environment_for_execution: &ProgramRuntimeEnvironment,
+        program_cache_for_tx_batch: &mut ProgramCacheForTxBatch,
+        execute_timings: &mut ExecuteTimings,
+        limit_to_load_programs: bool,
+        increment_usage_counter: bool,
+    ) -> ReplenishProgramCacheResult {
+        let mut result = ReplenishProgramCacheResult::default();
+        if missing_programs.is_empty() {
+            // Nothing to load, so skip the global cache and fork graph locks.
+            // Program-cache hit/miss counters are unchanged for empty work.
+            return result;
+        }
+        let mut count_hits_and_misses = true;
+        loop {
+            // Lock the global cache.
+            let global_program_cache = self.global_program_cache.read().unwrap();
+            // Figure out which program needs to be loaded next.
+            let program_to_load = global_program_cache.extract(
+                &mut missing_programs,
+                program_cache_for_tx_batch,
+                program_runtime_environment_for_execution,
+                increment_usage_counter,
+                count_hits_and_misses,
+            );
+            count_hits_and_misses = false;
+            let task_waiter = Arc::clone(&global_program_cache.loading_task_waiter);
+            let task_cookie = task_waiter.cookie();
+            let latest_root_slot = global_program_cache.latest_root_slot;
+            // Unlock the global cache again.
+            drop(global_program_cache);
+
+            let program_to_store = program_to_load.map(|key| {
+                // Load, verify and compile one program.
+                let program = load_program_with_pubkey(
+                    account_loader,
+                    program_runtime_environment_for_execution,
+                    &key,
+                    self.slot,
+                    execute_timings,
+                )
+                .expect("called load_program_with_pubkey() with nonexistent account");
+                program.update_access_slot(self.slot.min(latest_root_slot));
+                (key, program)
+            });
+
+            if let Some((key, program)) = program_to_store {
+                result.loaded_missing = true;
+                let mut global_program_cache = self.global_program_cache.write().unwrap();
+                // Submit our last completed loading task.
+                if global_program_cache.finish_cooperative_loading_task(
+                    program_runtime_environment_for_execution,
+                    self.slot,
+                    key,
+                    program,
+                ) && limit_to_load_programs
+                {
+                    // This branch is taken when there is an error in assigning a program to a
+                    // cache slot. It is not possible to mock this error for SVM unit
+                    // tests purposes.
+                    *program_cache_for_tx_batch = ProgramCacheForTxBatch::new(self.slot);
+                    result.hit_max_limit = true;
+                    return result;
+                }
+            } else if missing_programs.is_empty() {
+                break;
+            } else {
+                // Remember: there are multiple transaction processor threads running concurrently
+                // and those other threads may be loading this or other programs.
+                //
+                // So, sleep until some other thread submits a program with their
+                // `finish_cooperative_loading_task` call. We'll then wake up and try to load the
+                // missing programs inside the tx batch again.
+                let _new_cookie = task_waiter.wait(task_cookie);
+            }
+        }
+        result
+    }
+
+    /// Similar to replenish_program_cache() but only used in Bank::prepare_program_cache_for_upcoming_feature_set().
+    pub fn prepare_one_program_for_upcoming_feature_set<CB: AccountLoadCallback>(
+        &self,
+        account_loader: &CB,
+        upcoming_environment: &ProgramRuntimeEnvironment,
+        key: &Pubkey,
+        stats_of_enqueued_program: &ProgramStatistics,
+    ) {
+        let mut program_cache_for_tx_batch = ProgramCacheForTxBatch::new(self.slot);
+        let mut missing_programs = filter_executable_program_accounts(
+            account_loader,
+            &program_cache_for_tx_batch,
+            std::iter::once(key),
+        );
+        if missing_programs.is_empty() {
+            // Program account was closed
+            return;
+        }
+        let (program_to_load, latest_root_slot) = {
+            let program_cache_guard = self.global_program_cache.read().unwrap();
+            (
+                program_cache_guard.extract(
+                    &mut missing_programs,
+                    &mut program_cache_for_tx_batch,
+                    upcoming_environment,
+                    false, // increment_usage_counter
+                    false, // count_hits_and_misses
+                ),
+                program_cache_guard.latest_root_slot,
+            )
+            // Unlock again because load_program_with_pubkey() might take a while.
+        };
+        // Maybe the enqueued program was already loaded and can be skipped.
+        if let Some(key) = program_to_load {
+            // Load, verify and compile one program.
+            let recompiled = load_program_with_pubkey(
+                account_loader,
+                upcoming_environment,
+                &key,
+                self.slot,
+                &mut ExecuteTimings::default(),
+            )
+            .expect("called load_program_with_pubkey() with nonexistent account");
+            recompiled.update_access_slot(self.slot.min(latest_root_slot));
+            recompiled.stats.merge_from(stats_of_enqueued_program);
+            // Lock the global cache as writable this time.
+            let mut program_cache_guard = self.global_program_cache.write().unwrap();
+            // Submit our last completed loading task.
+            program_cache_guard.finish_cooperative_loading_task(
+                upcoming_environment,
+                self.slot,
+                key,
+                recompiled,
+            );
+        }
+    }
+
+    /// Execute a transaction using the provided loaded accounts and update
+    /// the executors cache if the transaction was successful.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_loaded_transaction<CB: InvokeContextCallback>(
+        &self,
+        callback: &CB,
+        tx: &impl SVMTransaction,
+        sysvar_cache: &SysvarCache,
+        mut loaded_transaction: LoadedTransaction,
+        execute_timings: &mut ExecuteTimings,
+        error_metrics: &mut TransactionErrorMetrics,
+        program_cache_for_tx_batch: &mut ProgramCacheForTxBatch,
+        environment: &TransactionProcessingEnvironment,
+        config: &TransactionProcessingConfig,
+    ) -> ExecutedTransaction {
+        let transaction_accounts = std::mem::take(&mut loaded_transaction.accounts);
+
+        // Ensure the length of accounts matches the expected length from tx.account_keys().
+        // This is a sanity check in case that someone starts adding some additional accounts
+        // since this has been done before. See discussion in PR #4497 for details
+        debug_assert!(transaction_accounts.len() == tx.account_keys().len());
+
+        fn transaction_accounts_lamports_sum(
+            accounts: &[(Pubkey, AccountSharedData)],
+        ) -> Option<u128> {
+            accounts.iter().try_fold(0u128, |sum, (_, account)| {
+                sum.checked_add(u128::from(account.lamports()))
+            })
+        }
+
+        let lamports_before_tx =
+            transaction_accounts_lamports_sum(&transaction_accounts).unwrap_or(0);
+
+        let compute_budget = loaded_transaction.compute_budget;
+
+        let mut transaction_context = TransactionContext::new_with_feature_flags(
+            transaction_accounts,
+            environment.rent.clone(),
+            compute_budget.max_instruction_stack_depth,
+            compute_budget.max_instruction_trace_length,
+            tx.num_instructions(),
+            ComputeMeter::new(compute_budget.compute_unit_limit),
+            if config.drop_bail_out_transactions {
+                DropOnBailOut::Enabled
+            } else {
+                DropOnBailOut::Disabled
+            },
+        );
+
+        let pre_account_state_info =
+            TransactionAccountStateInfo::new_pre_exec(&transaction_context, tx, &environment.rent);
+
+        let log_collector = if config.recording_config.enable_log_recording {
+            match config.log_messages_bytes_limit {
+                None => Some(LogCollector::new_ref()),
+                Some(log_messages_bytes_limit) => Some(LogCollector::new_ref_with_limit(Some(
+                    log_messages_bytes_limit,
+                ))),
+            }
+        } else {
+            None
+        };
+
+        let mut executed_units = 0u64;
+
+        let mut invoke_context = InvokeContext::new(
+            &mut transaction_context,
+            program_cache_for_tx_batch,
+            EnvironmentConfig::new(
+                environment.blockhash,
+                environment.blockhash_lamports_per_signature,
+                callback,
+                &environment.feature_set,
+                &environment.program_runtime_environments,
+                sysvar_cache,
+            ),
+            log_collector.clone(),
+            compute_budget,
+            self.execution_cost,
+        );
+
+        let mut process_message_time = Measure::start("process_message_time");
+        let process_result = invoke_context
+            .process_message(tx, execute_timings, &mut executed_units)
+            .map_err(|(index, err)| TransactionError::InstructionError(index, err));
+        process_message_time.stop();
+
+        drop(invoke_context);
+
+        execute_timings.execute_accessories.process_message_us += process_message_time.as_us();
+
+        let mut post_account_state_info_result = process_result
+            .and_then(|_info| {
+                let post_account_state_info = TransactionAccountStateInfo::new_post_exec(
+                    &transaction_context,
+                    tx,
+                    &pre_account_state_info,
+                    &environment.rent,
+                );
+                verify_changes(
+                    &pre_account_state_info,
+                    &post_account_state_info,
+                    &transaction_context,
+                )
+                .map(|_| post_account_state_info)
+            })
+            .map_err(|err| {
+                match err {
+                    TransactionError::InvalidRentPayingAccount
+                    | TransactionError::InsufficientFundsForRent { .. } => {
+                        error_metrics.invalid_rent_paying_account += 1;
+                    }
+                    TransactionError::InvalidAccountIndex => {
+                        error_metrics.invalid_account_index += 1;
+                    }
+                    _ => {
+                        error_metrics.instruction_error += 1;
+                    }
+                }
+                err
+            });
+
+        let log_messages: Option<TransactionLogMessages> =
+            log_collector.and_then(|log_collector| {
+                Rc::try_unwrap(log_collector)
+                    .map(|log_collector| log_collector.into_inner().into_messages())
+                    .ok()
+            });
+
+        let (execution_record, inner_instructions) = Self::deconstruct_transaction(
+            transaction_context,
+            config.recording_config.enable_cpi_recording,
+        );
+
+        let ExecutionRecord {
+            accounts,
+            return_data,
+            mut touched_flags,
+            accounts_resize_delta,
+        } = execution_record;
+
+        // The fee payer (account index 0) is debited during loading, outside the
+        // VM, so it carries no VM touch flag but must still be written back.
+        if let Some(fee_payer_touched) = touched_flags.first_mut() {
+            *fee_payer_touched = true;
+        }
+
+        // changed_account_count reflects every account that will be written back,
+        // including the fee payer marked above.
+        let touched_account_count = touched_flags.iter().filter(|touched| **touched).count();
+
+        if post_account_state_info_result.is_ok()
+            && transaction_accounts_lamports_sum(&accounts)
+                .filter(|lamports_after_tx| lamports_before_tx == *lamports_after_tx)
+                .is_none()
+        {
+            post_account_state_info_result = Err(TransactionError::UnbalancedTransaction);
+//! The `bank` module tracks client accounts and the progress of on-chain
+//! programs.
+//!
+//! A single bank relates to a block produced by a single leader and each bank
+//! except for the genesis bank points back to a parent bank.
+//!
+//! The bank is the main entrypoint for processing verified transactions with the function
+//! `Bank::process_transactions`
+//!
+//! It does this by loading the accounts using the reference it holds on the account store,
+//! and then passing those to an InvokeContext which handles loading the programs specified
+//! by the Transaction and executing it.
+//!
+//! The bank then stores the results to the accounts store.
+//!
+//! It then has APIs for retrieving if a transaction has been processed and it's status.
+//! See `get_signature_status` et al.
+//!
+//! Bank lifecycle:
+//!
+//! A bank is newly created and open to transactions. Transactions are applied
+//! until either the bank reached the tick count when the node is the leader for that slot, or the
+//! node has applied all transactions present in all `Entry`s in the slot.
+//!
+//! Once it is complete, the bank can then be frozen. After frozen, no more transactions can
+//! be applied or state changes made. At the frozen step, rent will be applied and various
+//! sysvar special accounts update to the new state of the system.
+//!
+//! After frozen, and the bank has had the appropriate number of votes on it, then it can become
+//! rooted. At this point, it will not be able to be removed from the chain and the
+//! state is finalized.
+//!
+//! It offers a high-level API that signs transactions
+//! on behalf of the caller, and a low-level API for when they have
+//! already been signed and verified.
+#[cfg(feature = "stable-abi")]
+use solana_frozen_abi_macro::{StableAbi, StableAbiSample};
+pub use {
+    crate::slot_params::DEFAULT_MAX_ENTRY_BYTES_PER_SLOT,
+    partitioned_epoch_rewards::KeyedRewardsAndNumPartitions,
+    solana_accounts_db::bank_id::{BankId, BankIdGenerator},
+    solana_leader_schedule::SlotLeader,
+    solana_reward_info::RewardType,
+};
+use {
+    crate::{
+        account_saver::collect_accounts_to_store,
+        bank::{
+            entry_bytes_budget::EntryBytesBudget,
+            metrics::*,
+            partitioned_epoch_rewards::{CachedVoteAccounts, EpochRewardStatus},
+        },
+        bank_forks::BankForks,
+        block_component_processor::{
+            BlockComponentProcessor,
+            vote_reward::epoch_inflation_account_state::EpochInflationAccountState,
+        },
+        epoch_stakes::{
+            BLSPubkeyToRankMap, DeserializableVersionedEpochStakes, NodeVoteAccounts,
+            VersionedEpochStakes,
+        },
+        inflation_rewards::points::InflationPointCalculationEvent,
+        installed_scheduler_pool::{BankWithScheduler, InstalledSchedulerRwLock},
+        leader_schedule_utils::leader_schedule_from_vote_accounts,
+        rent_collector::RentCollector,
+        reward_epoch_delegated_stakes::RewardEpochDelegatedStakes,
+        reward_info::RewardInfo,
+        runtime_config::RuntimeConfig,
+        slot_params::{SlotParams, SlotParamsArchive},
+        stake_account::StakeAccount,
+        stake_history::StakeHistory as CowStakeHistory,
+        stake_weighted_timestamp::{
+            MAX_ALLOWABLE_DRIFT_PERCENTAGE_FAST, MAX_ALLOWABLE_DRIFT_PERCENTAGE_SLOW_V2,
+            MaxAllowableDrift, calculate_stake_weighted_timestamp,
+        },
+        stakes::{
+            DelegatedStakes, EpochBoundaryStakes, SerdeStakesToStakeFormat, Stakes, StakesCache,
+        },
+        status_cache::{SlotDelta, StatusCache},
+        sysvar_account::{RENT_UNADJUSTED_INITIAL_BALANCE, create_account, from_account},
+        transaction_batch::{OwnedOrBorrowed, TransactionBatch},
+    },
+    accounts_lt_hash::AccountsLtHashAsyncProgress,
+    agave_bls_cert_verify::cert_verify::{self, Error as CertVerifyError},
+    agave_feature_set::{self as feature_set, FeatureSet},
+    agave_math_utils::inflation,
+    agave_precompiles::{get_precompile, get_precompiles, is_precompile},
+    agave_reserved_account_keys::ReservedAccountKeys,
+    agave_snapshots::snapshot_hash::SnapshotHash,
+    agave_transaction_view::{
+        message_view::SanitizedMessageView,
+        resolved_transaction_view::ResolvedTransactionView,
+        transaction_version::TransactionVersion,
+        transaction_view::{SanitizedTransactionView, UnsanitizedTransactionView},
+    },
+    agave_votor_messages::{
+        certificate::{CertSignature, Certificate, GenesisCert},
+        consensus_message::BlockId,
+        migration::GENESIS_CERTIFICATE_ACCOUNT,
+        unverified_vote_message::UnverifiedCertificate,
+        wire::{WireBlockCertMessage, WireCertSignature},
+    },
+    ahash::AHashSet,
+    crossbeam_utils::CachePadded,
+    log::*,
+    partitioned_epoch_rewards::PartitionedRewardsCalculation,
+    rayon::ThreadPool,
+    serde::{Deserialize, Serialize},
+    solana_account::{
+        Account, AccountSharedData, ReadableAccount, WritableAccount,
+        state_traits::StateMutWincode as _,
+    },
+    solana_accounts_db::{
+        account_storage_entry::AccountStorageEntry,
+        accounts::Accounts,
+        accounts_db::{AccountsDb, AccountsDbConfig},
+        accounts_hash::AccountsLtHash,
+        accounts_scan::ScanResult,
+        accounts_update_notifier_interface::AccountsUpdateNotifier,
+        ancestors::Ancestors,
+        blockhash_queue::BlockhashQueue,
+        storable_accounts::StorableAccounts,
+        utils::create_account_shared_data,
+    },
+    solana_builtins::{BUILTINS, STATELESS_BUILTINS},
+    solana_clock::{
+        Epoch, MAX_PROCESSING_AGE, MAX_TRANSACTION_FORWARDING_DELAY, Slot, SlotIndex, UnixTimestamp,
+    },
+    solana_cluster_type::ClusterType,
+    solana_compute_budget::compute_budget::ComputeBudget,
+    solana_cost_model::cost_tracker::{CostTracker, CostTrackerLimits},
+    solana_epoch_info::EpochInfo,
+    solana_epoch_schedule::EpochSchedule,
+    solana_feature_gate_interface as feature,
+    solana_fee::FeeFeatures,
+    solana_fee_calculator::FeeRateGovernor,
+    solana_fee_structure::{FeeDetails, FeeStructure},
+    solana_genesis_config::GenesisConfig,
+    solana_hard_forks::HardForks,
+    solana_hash::Hash,
+    solana_inflation::Inflation,
+    solana_keypair::Keypair,
+    solana_lattice_hash::lt_hash::LtHash,
+    solana_measure::{measure::Measure, measure_time, measure_us},
+    solana_message::{
+        AccountKeys, SanitizedMessage, inner_instruction::InnerInstructions, v0::LoadedAddresses,
+    },
+    solana_packet::PACKET_DATA_SIZE,
+    solana_perf::sigverify::verify_transaction_view_signatures,
+    solana_precompile_error::PrecompileError,
+    solana_program_runtime::{
+        invoke_context::BuiltinFunctionRegisterer,
+        program_cache::{
+            DELAY_VISIBILITY_SLOT_OFFSET, MAX_LOADED_ENTRY_COUNT,
+            ebpp::EpochBoundaryPreparation,
+            entry::ProgramCacheEntry,
+            env::{ProgramRuntimeEnvironment, ProgramRuntimeEnvironments},
+        },
+    },
+    solana_pubkey::Pubkey,
+    solana_rent::Rent,
+    solana_runtime_transaction::{
+        runtime_transaction::RuntimeTransaction,
+        transaction_limits::{
+            AccountLockLimitSource, MAX_V1_TRANSACTION_SIZE, TransactionAccountLockLimits,
+            validate_account_count,
+        },
+        transaction_meta::TransactionConfiguration,
+        transaction_with_meta::TransactionWithMeta,
+    },
+    solana_sdk_ids::{bpf_loader_upgradeable, incinerator, native_loader, system_program},
+    solana_sha256_hasher::hashv,
+    solana_signature::Signature,
+    solana_slot_hashes::SlotHashes,
+    solana_slot_history::{Check, SlotHistory},
+    solana_stake_history::{StakeHistory, sysvar as stake_history},
+    solana_stake_interface::state::Delegation,
+    solana_svm::{
+        account_loader::LoadedTransaction,
+        account_overrides::AccountOverrides,
+        transaction_balances::{BalanceCollector, SvmTokenInfo},
+        transaction_commit_result::{CommittedTransaction, TransactionCommitResult},
+        transaction_error_metrics::TransactionErrorMetrics,
+        transaction_execution_result::{
+            TransactionExecutionDetails, TransactionLoadedAccountsStats,
+        },
+        transaction_processing_result::{
+            ProcessedTransaction, TransactionProcessingResult,
+            TransactionProcessingResultExtensions,
+        },
+        transaction_processor::{
+            ExecutionRecordingConfig, TransactionBatchProcessor, TransactionLogMessages,
+            TransactionProcessingConfig, TransactionProcessingEnvironment,
+        },
+    },
+    solana_svm_callback::{
+        AccountLoadCallback, InvokeContextCallback, TransactionProcessingCallback,
+    },
+    solana_svm_timings::{ExecuteTimingType, ExecuteTimings},
+    solana_svm_transaction::svm_message::{SVMMessage, SVMStaticMessage},
+    solana_syscalls::create_program_runtime_environment,
+    solana_system_transaction as system_transaction,
+    solana_sysvar::{self as sysvar, last_restart_slot::LastRestartSlot},
+    solana_sysvar_id::SysvarId,
+    solana_transaction::{
+        Transaction, TransactionVerificationMode,
+        sanitized::{MessageHash, SanitizedTransaction},
+        versioned::VersionedTransaction,
+    },
+    solana_transaction_context::{
+        transaction::TransactionReturnData, transaction_accounts::KeyedAccountSharedData,
+    },
+    solana_transaction_error::{AddressLoaderError, TransactionError, TransactionResult as Result},
+    solana_vote::vote_account::{VoteAccount, VoteAccounts, VoteAccountsHashMap},
+    solana_vote_interface::state::VoteStateV4,
+    std::{
+        collections::{HashMap, HashSet},
+        fmt,
+        ops::AddAssign,
+        path::PathBuf,
+        slice,
+        sync::{
+            Arc, LazyLock, LockResult, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard,
+            atomic::{
+                AtomicBool, AtomicI64, AtomicU8, AtomicU64,
+                Ordering::{AcqRel, Acquire, Relaxed, Release},
+            },
+        },
+        time::{Duration, Instant},
+    },
+    thiserror::Error,
+    wincode::{SchemaRead, SchemaWrite},
+};
+#[cfg(feature = "dev-context-only-utils")]
+use {
+    dashmap::DashSet,
+    qualifier_attr::{field_qualifiers, qualifiers},
+    rayon::iter::{IntoParallelRefIterator, ParallelIterator},
+    solana_accounts_db::accounts_db::{
+        ACCOUNTS_DB_CONFIG_FOR_BENCHMARKS, ACCOUNTS_DB_CONFIG_FOR_TESTING,
+    },
+    solana_nonce as nonce,
+    solana_nonce_account::{SystemAccountKind, get_system_account_kind},
+    solana_program_runtime::sysvar_cache::SysvarCache,
+    solana_svm::program_loader::load_program_with_pubkey,
+};
+
+mod accounts_lt_hash;
+mod address_lookup_table;
+pub mod bank_hash_details;
+pub mod builtins;
+mod check_transactions;
+pub mod entry_bytes_budget;
+mod fee_distribution;
+mod metrics;
+pub(crate) mod partitioned_epoch_rewards;
+mod recent_blockhashes_account;
+mod sysvar_cache;
+pub(crate) mod tests;
+
+pub const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 60.0 * 60.0;
+const INITIAL_RATE: u64 = 80_000_000_000_000;
+const TERMINAL_RATE: u64 = 15_000_000_000_000;
+
+pub const MAX_LEADER_SCHEDULE_STAKES: Epoch = 5;
+
+/// This will be guaranteed through the VAT rules,
+/// only the top 2000 validators by stake will be present in vote account structures.
+// This const is mirrored in agave-votor-transport crate, so if it is ever changed here
+// it must also be changed there as well.
+pub const MAX_ALPENGLOW_VOTE_ACCOUNTS: usize = 2000;
+
+/// Default 400ms-slot Validator Admission Ticket burn amount.
+///
+/// Use this for conservative genesis/test funding defaults. Runtime VAT
+/// filtering and burns must use the bank's effective slot params instead.
+pub const DEFAULT_VAT_TO_BURN_PER_EPOCH: u64 =
+    crate::slot_params::LEGACY_SLOT_PARAMS.vat_to_burn_per_epoch();
+
+/// The off-curve account where we store the Alpenglow clock. The clock sysvar has seconds
+/// resolution while the Alpenglow clock has nanosecond resolution.
+static NANOSECOND_CLOCK_ACCOUNT: LazyLock<Pubkey> = LazyLock::new(|| {
+    let (pubkey, _) =
+        Pubkey::find_program_address(&[b"alpenclock"], &agave_feature_set::alpenglow::id());
+    pubkey
+});
+
+pub type BankStatusCache = StatusCache<Result<()>>;
+pub type BankSlotDelta = SlotDelta<Result<()>>;
+
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct SquashTiming {
+    pub squash_accounts_ms: u64,
+    pub squash_accounts_cache_ms: u64,
+    pub squash_cache_ms: u64,
+}
+
+impl AddAssign for SquashTiming {
+    fn add_assign(&mut self, rhs: Self) {
+        self.squash_accounts_ms += rhs.squash_accounts_ms;
+        self.squash_accounts_cache_ms += rhs.squash_accounts_cache_ms;
+        self.squash_cache_ms += rhs.squash_cache_ms;
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CollectorFeeDetails {
+    transaction_fee: u64,
+    priority_fee: u64,
+}
+
+impl CollectorFeeDetails {
+    pub(crate) fn accumulate(&mut self, fee_details: &FeeDetails) {
+        self.transaction_fee = self
+            .transaction_fee
+            .saturating_add(fee_details.transaction_fee());
+        self.priority_fee = self
+            .priority_fee
+            .saturating_add(fee_details.prioritization_fee());
+    }
+
+    pub fn total_transaction_fee(&self) -> u64 {
+        self.transaction_fee.saturating_add(self.priority_fee)
+    }
+
+    pub fn total_priority_fee(&self) -> u64 {
+        self.priority_fee
+    }
+}
+
+impl From<FeeDetails> for CollectorFeeDetails {
+    fn from(fee_details: FeeDetails) -> Self {
+        CollectorFeeDetails {
+            transaction_fee: fee_details.transaction_fee(),
+            priority_fee: fee_details.prioritization_fee(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct BankRc {
+    /// where all the Accounts are stored
+    pub accounts: Arc<Accounts>,
+
+    /// Previous checkpoint of this bank
+    pub(crate) parent: RwLock<Option<Arc<Bank>>>,
+
+    pub(crate) bank_id_generator: Arc<BankIdGenerator>,
+}
+
+impl BankRc {
+    #[cfg_attr(feature = "dev-context-only-utils", qualifiers(pub))]
+    pub(crate) fn new(accounts: Accounts) -> Self {
+        Self {
+            accounts: Arc::new(accounts),
+            parent: RwLock::new(None),
+            bank_id_generator: Arc::default(),
+        }
+    }
+
+    #[cfg(feature = "dev-context-only-utils")]
+    pub fn next_bank_id(&self) -> BankId {
+        self.bank_id_generator.next()
+    }
+}
+
+pub struct LoadAndExecuteTransactionsOutput {
+    // Vector of results indicating whether a transaction was processed or could not
+    // be processed. Note processed transactions can still have failed!
+    pub processing_results: Vec<TransactionProcessingResult>,
+    // Processed transaction counts used to update bank transaction counts and
+    // for metrics reporting.
+    pub processed_counts: ProcessedTransactionCounts,
+    // Balances accumulated for TransactionStatusSender when transaction
+    // balance recording is enabled.
+    pub balance_collector: Option<BalanceCollector>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct TransactionSimulationResult {
+    pub result: Result<()>,
+    pub logs: TransactionLogMessages,
+    pub post_simulation_accounts: Vec<KeyedAccountSharedData>,
+    pub units_consumed: u64,
+    pub loaded_accounts_data_size: u32,
+    pub return_data: Option<TransactionReturnData>,
+    pub inner_instructions: Option<Vec<InnerInstructions>>,
+    pub fee: Option<u64>,
+    pub pre_balances: Option<Vec<u64>>,
+    pub post_balances: Option<Vec<u64>>,
+    pub pre_token_balances: Option<Vec<SvmTokenInfo>>,
+    pub post_token_balances: Option<Vec<SvmTokenInfo>>,
+}
+
+impl TransactionSimulationResult {
+    pub fn new_error(err: TransactionError) -> Self {
+        Self {
+            fee: None,
+            inner_instructions: None,
+            loaded_accounts_data_size: 0,
+            logs: vec![],
+            post_balances: None,
+            post_simulation_accounts: vec![],
+            post_token_balances: None,
+            pre_balances: None,
+            pre_token_balances: None,
+            result: Err(err),
+            return_data: None,
+            units_consumed: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TransactionBalancesSet {
+    pub pre_balances: TransactionBalances,
+    pub post_balances: TransactionBalances,
+}
+
+impl TransactionBalancesSet {
+    pub fn new(pre_balances: TransactionBalances, post_balances: TransactionBalances) -> Self {
+        assert_eq!(pre_balances.len(), post_balances.len());
+        Self {
+            pre_balances,
+            post_balances,
+        }
+    }
+}
+pub type TransactionBalances = Vec<Vec<u64>>;
+
+pub type PreCommitResult<'a> = Result<Option<RwLockReadGuard<'a, Hash>>>;
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Default)]
+pub enum TransactionLogCollectorFilter {
+    All,
+    #[default]
+    None,
+    OnlyMentionedAddresses,
+}
+
+#[derive(Debug, Default)]
+pub struct TransactionLogCollectorConfig {
+    pub mentioned_addresses: HashSet<Pubkey>,
+    pub filter: TransactionLogCollectorFilter,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransactionLogInfo {
+    pub signature: Signature,
+    pub result: Result<()>,
+    pub log_messages: TransactionLogMessages,
+}
+
+#[derive(Default, Debug)]
+pub struct TransactionLogCollector {
+    // All the logs collected for from this Bank.  Exact contents depend on the
+    // active `TransactionLogCollectorFilter`
+    pub logs: Vec<TransactionLogInfo>,
+
+    // For each `mentioned_addresses`, maintain a list of indices into `logs` to easily
+    // locate the logs from transactions that included the mentioned addresses.
+    pub mentioned_address_map: HashMap<Pubkey, Vec<usize>>,
+}
+
+impl TransactionLogCollector {
+    pub fn get_logs_for_address(
+        &self,
+        address: Option<&Pubkey>,
+    ) -> Option<Vec<TransactionLogInfo>> {
+        match address {
+            None => Some(self.logs.clone()),
+            Some(address) => self.mentioned_address_map.get(address).map(|log_indices| {
+                log_indices
+                    .iter()
+                    .filter_map(|i| self.logs.get(*i).cloned())
+                    .collect()
+            }),
+        }
+    }
+}
+
+#[derive(Error, Debug, Serialize, Deserialize)]
+pub enum VATHealthError {
+    #[error("vote account not found")]
+    VoteAccountNotFound,
+    #[error("missing BLS pubkey")]
+    NoBLSPubkey,
+    #[error("insufficient lamports in vote account: {0} < {1}")]
+    InsufficientFundsInVoteAccount(u64, u64),
+}
+
+/// Bank's common fields shared by all supported snapshot versions for deserialization.
+/// Sync fields with BankFieldsToSerialize! This is paired with it.
+/// All members are made public to remain Bank's members private and to make versioned deserializer workable on this
+/// Note that some fields are missing from the serializer struct. This is because of fields added later.
+/// Since it is difficult to insert fields to serialize/deserialize against existing code already deployed,
+/// new fields can be optionally serialized and optionally deserialized. At some point, the serialization and
+/// deserialization will use a new mechanism or otherwise be in sync more clearly.
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "dev-context-only-utils",
+    field_qualifiers(
+        blockhash_queue(pub),
+        hash(pub),
+        parent_hash(pub),
+        parent_slot(pub),
+        hard_forks(pub),
+        transaction_count(pub),
+        tick_height(pub),
+        signature_count(pub),
+        capitalization(pub),
+        max_tick_height(pub),
+        hashes_per_tick(pub),
+        ticks_per_slot(pub),
+        ns_per_slot(pub),
+        genesis_creation_time(pub),
+        slots_per_year(pub),
+        slot(pub),
+        block_height(pub),
+        leader_id(pub),
+        fee_rate_governor(pub),
+        epoch_schedule(pub),
+        inflation(pub),
+        is_delta(pub),
+        accounts_data_len(pub),
+        versioned_epoch_stakes(pub),
+        accounts_lt_hash(pub),
+        bank_hash_stats(pub),
+        block_id(pub),
+    )
+)]
+pub struct BankFieldsToDeserialize {
+    pub(crate) blockhash_queue: BlockhashQueue,
+    pub(crate) hash: Hash,
+    pub(crate) parent_hash: Hash,
+    pub(crate) parent_slot: Slot,
+    pub(crate) hard_forks: HardForks,
+    pub(crate) transaction_count: u64,
+    pub(crate) tick_height: u64,
+    pub(crate) signature_count: u64,
+    pub(crate) capitalization: u64,
+    pub(crate) max_tick_height: u64,
+    pub(crate) hashes_per_tick: Option<u64>,
+    pub(crate) ticks_per_slot: u64,
+    pub(crate) ns_per_slot: u128,
+    pub(crate) genesis_creation_time: UnixTimestamp,
+    pub(crate) slots_per_year: f64,
+    pub(crate) slot: Slot,
+    pub(crate) block_height: u64,
+    pub(crate) leader_id: Pubkey,
+    pub(crate) fee_rate_governor: FeeRateGovernor,
+    pub(crate) epoch_schedule: EpochSchedule,
+    pub(crate) inflation: Inflation,
+    /// Transformed into `HashMap<Epoch, VersionedEpochStakes>` in `serde_snapshot` and passed to
+    /// `Bank::new_from_snapshot` as separate parameter for performance (conversion is time consuming)
+    pub(crate) versioned_epoch_stakes: Vec<(Epoch, DeserializableVersionedEpochStakes)>,
+    pub(crate) is_delta: bool,
+    pub(crate) accounts_data_len: u64,
+    pub(crate) accounts_lt_hash: AccountsLtHash,
+    pub(crate) bank_hash_stats: BankHashStats,
+    pub(crate) block_id: Option<BlockId>, // Option wrapper can be removed in version after v4.1
+}
+
+#[cfg(feature = "dev-context-only-utils")]
+impl Default for BankFieldsToDeserialize {
+    fn default() -> Self {
+        Self {
+            blockhash_queue: BlockhashQueue::default(),
+            hash: Hash::default(),
+            parent_hash: Hash::default(),
+            parent_slot: Slot::default(),
+            hard_forks: HardForks::default(),
+            transaction_count: u64::default(),
+            tick_height: u64::default(),
+            signature_count: u64::default(),
+            capitalization: u64::default(),
+            max_tick_height: u64::default(),
+            hashes_per_tick: Option::<u64>::default(),
+            ticks_per_slot: u64::default(),
+            ns_per_slot: u128::default(),
+            genesis_creation_time: UnixTimestamp::default(),
+            slots_per_year: f64::default(),
+            slot: Slot::default(),
+            block_height: u64::default(),
+            leader_id: Pubkey::default(),
+            fee_rate_governor: FeeRateGovernor::default(),
+            epoch_schedule: EpochSchedule::default(),
+            inflation: Inflation::default(),
+            versioned_epoch_stakes: Vec::default(),
+            is_delta: bool::default(),
+            accounts_data_len: u64::default(),
+            accounts_lt_hash: AccountsLtHash(LtHash::identity()),
+            bank_hash_stats: BankHashStats::default(),
+            block_id: Option::<BlockId>::default(),
+        }
+    }
+}
+
+/// Bank's common fields shared by all supported snapshot versions for serialization.
+/// This was separated from BankFieldsToDeserialize to avoid cloning by using refs.
+/// So, sync fields with BankFieldsToDeserialize!
+/// all members are made public to keep Bank private and to make versioned serializer workable on this.
+/// Note that some fields are missing from the serializer struct. This is because of fields added later.
+/// Since it is difficult to insert fields to serialize/deserialize against existing code already deployed,
+/// new fields can be optionally serialized and optionally deserialized. At some point, the serialization and
+/// deserialization will use a new mechanism or otherwise be in sync more clearly.
+#[derive(Debug)]
+pub struct BankFieldsToSerialize {
+    pub blockhash_queue: BlockhashQueue,
+    pub hash: Hash,
+    pub parent_hash: Hash,
+    pub parent_slot: Slot,
+    pub hard_forks: HardForks,
+    pub transaction_count: u64,
+    pub tick_height: u64,
+    pub signature_count: u64,
+    pub capitalization: u64,
+    pub max_tick_height: u64,
+    pub hashes_per_tick: Option<u64>,
+    pub ticks_per_slot: u64,
+    pub ns_per_slot: u128,
+    pub genesis_creation_time: UnixTimestamp,
+    pub slots_per_year: f64,
+    pub slot: Slot,
+    pub block_height: u64,
+    pub leader_id: Pubkey,
+    pub fee_rate_governor: FeeRateGovernor,
+    pub epoch_schedule: EpochSchedule,
+    pub inflation: Inflation,
+    pub is_delta: bool,
+    pub accounts_data_len: u64,
+    pub versioned_epoch_stakes: HashMap<u64, VersionedEpochStakes>,
+    pub accounts_lt_hash: AccountsLtHash,
+    pub block_id: BlockId,
+}
+
+// Can't derive PartialEq because RwLock doesn't implement PartialEq
+#[cfg(feature = "dev-context-only-utils")]
+impl PartialEq for Bank {
+    fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        // Suppress rustfmt until https://github.com/rust-lang/rustfmt/issues/5920 is fixed ...
+        #[rustfmt::skip]
+        let Self {
+            rc: _,
+            status_cache: _,
+            store_transaction_signatures_in_status_cache,
+            blockhash_queue,
+            max_processing_age,
+            partitioned_rewards_stake_account_stores_per_block,
+            ancestors: _,
+            hash,
+            parent_hash,
+            parent_slot,
+            hard_forks,
+            transaction_count,
+            non_vote_transaction_count_since_restart: _,
+            transaction_error_count: _,
+            transaction_entries_count: _,
+            transactions_per_entry_max: _,
+            entry_bytes_consumed: _,
+            tick_height,
+            signature_count,
+            capitalization,
+            max_tick_height,
+            hashes_per_tick,
+            ticks_per_slot,
+            ns_per_slot,
+            genesis_creation_time,
+            slots_per_year,
+            slot_params: _,
+            slot,
+            bank_id: _,
+            epoch,
+            block_height,
+            leader,
+            fee_rate_governor,
+            rent_collector,
+            epoch_schedule,
+            inflation,
+            stakes_cache,
+            epoch_stakes,
+            is_delta,
+            accounts_lt_hash,
+            is_alpenglow,
+            // TODO: Confirm if all these fields are intentionally ignored!
+            rewards: _,
+            cluster_type: _,
+            transaction_debug_keys: _,
+            transaction_log_collector_config: _,
+            transaction_log_collector: _,
+            feature_set: _,
+            reserved_account_keys: _,
+            drop_callback: _,
+            freeze_started: _,
+            should_replay_from_blockstore: _,
+            slot_cost_limits: _,
+            cost_tracker: _,
+            accounts_data_size_initial: _,
+            accounts_data_size_delta_on_chain: _,
+            accounts_data_size_delta_off_chain: _,
+            epoch_reward_status: _,
+            transaction_processor: _,
+            collector_fee_details: _,
+            compute_budget: _,
+            transaction_account_lock_limit: _,
+            fee_structure: _,
+            accounts_lt_hash_async_progress: _,
+            block_id,
+            expected_bank_hash: _,
+            bank_hash_stats: _,
+            epoch_rewards_calculation_cache: _,
+            block_component_processor: _,
+            transaction_execution_gate: _,
+            // Ignore new fields explicitly if they do not impact PartialEq.
+            // Adding ".." will remove compile-time checks that if a new field
+            // is added to the struct, this PartialEq is accordingly updated.
+        } = self;
+        *store_transaction_signatures_in_status_cache
+            == other.store_transaction_signatures_in_status_cache
+            && *blockhash_queue.read().unwrap() == *other.blockhash_queue.read().unwrap()
+            && *max_processing_age == other.max_processing_age
+            && *partitioned_rewards_stake_account_stores_per_block
+                == other.partitioned_rewards_stake_account_stores_per_block
+            && *hash.read().unwrap() == *other.hash.read().unwrap()
+            && parent_hash == &other.parent_hash
+            && parent_slot == &other.parent_slot
+            && *hard_forks.read().unwrap() == *other.hard_forks.read().unwrap()
+            && transaction_count.load(Relaxed) == other.transaction_count.load(Relaxed)
+            && tick_height.load(Relaxed) == other.tick_height.load(Relaxed)
+            && signature_count.load(Relaxed) == other.signature_count.load(Relaxed)
+            && capitalization.load(Relaxed) == other.capitalization.load(Relaxed)
+            && max_tick_height == &other.max_tick_height
+            && *hashes_per_tick.read().unwrap() == *other.hashes_per_tick.read().unwrap()
+            && ticks_per_slot == &other.ticks_per_slot
+            && ns_per_slot == &other.ns_per_slot
+            && genesis_creation_time == &other.genesis_creation_time
+            && slots_per_year == &other.slots_per_year
+            && slot == &other.slot
+            && epoch == &other.epoch
+            && block_height == &other.block_height
+            && leader == &other.leader
+            && fee_rate_governor == &other.fee_rate_governor
+            && rent_collector == &other.rent_collector
+            && epoch_schedule == &other.epoch_schedule
+            && *inflation.read().unwrap() == *other.inflation.read().unwrap()
+            && *stakes_cache.stakes() == *other.stakes_cache.stakes()
+            && epoch_stakes == &other.epoch_stakes
+            && is_delta.load(Relaxed) == other.is_delta.load(Relaxed)
+            && *accounts_lt_hash.lock().unwrap() == *other.accounts_lt_hash.lock().unwrap()
+            && *block_id.read().unwrap() == *other.block_id.read().unwrap()
+            && is_alpenglow.load(Relaxed) == other.is_alpenglow()
+    }
+}
+
+#[cfg(feature = "dev-context-only-utils")]
+impl BankFieldsToSerialize {
+    /// Create a new BankFieldsToSerialize where basically every field is defaulted.
+    /// Only use for tests; many of the fields are invalid!
+    pub fn default_for_tests() -> Self {
+        Self {
+            blockhash_queue: BlockhashQueue::default(),
+            hash: Hash::default(),
+            parent_hash: Hash::default(),
+            parent_slot: Slot::default(),
+            hard_forks: HardForks::default(),
+            transaction_count: u64::default(),
+            tick_height: u64::default(),
+            signature_count: u64::default(),
+            capitalization: u64::default(),
+            max_tick_height: u64::default(),
+            hashes_per_tick: Option::default(),
+            ticks_per_slot: u64::default(),
+            ns_per_slot: u128::default(),
+            genesis_creation_time: UnixTimestamp::default(),
+            slots_per_year: f64::default(),
+            slot: Slot::default(),
+            block_height: u64::default(),
+            leader_id: Pubkey::default(),
+            fee_rate_governor: FeeRateGovernor::default(),
+            epoch_schedule: EpochSchedule::default(),
+            inflation: Inflation::default(),
+            is_delta: bool::default(),
+            accounts_data_len: u64::default(),
+            versioned_epoch_stakes: HashMap::default(),
+            accounts_lt_hash: AccountsLtHash(LtHash([0x7E57; LtHash::NUM_ELEMENTS])),
+            block_id: BlockId::default(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum RewardCalculationEvent<'a, 'b> {
+    Staking(&'a Pubkey, &'b InflationPointCalculationEvent),
+}
+/// type alias is not supported for trait in rust yet. As a workaround, we define the
+/// `RewardCalcTracer` trait explicitly and implement it on any type that implement
+/// `Fn(&RewardCalculationEvent) + Send + Sync`.
+pub trait RewardCalcTracer: Fn(&RewardCalculationEvent) + Send + Sync {}
+
+impl<T: Fn(&RewardCalculationEvent) + Send + Sync> RewardCalcTracer for T {}
+
+fn null_tracer() -> Option<impl RewardCalcTracer> {
+    None::<fn(&RewardCalculationEvent)>
+}
+
+pub trait DropCallback: fmt::Debug {
+    fn callback(&self, b: &Bank);
+    fn clone_box(&self) -> Box<dyn DropCallback + Send + Sync>;
+}
+
+#[derive(Debug, Default)]
+pub struct OptionalDropCallback(Option<Box<dyn DropCallback + Send + Sync>>);
+
+/// Manager for the state of all accounts and programs after processing its entries.
+pub struct Bank {
+    /// References to accounts, parent and signature status
+    pub rc: BankRc,
+
+    /// A cache of signature statuses
+    pub status_cache: Arc<RwLock<BankStatusCache>>,
+
+    /// Derived from RuntimeConfig::skip_transaction_signatures_in_status_cache.
+    store_transaction_signatures_in_status_cache: bool,
+
+    /// FIFO queue of `recent_blockhash` items
+    blockhash_queue: RwLock<BlockhashQueue>,
+
+    /// Maximum age in slots a blockhash can be for a tx to be processed.
+    max_processing_age: usize,
+
+    /// Number of stake accounts to store in each block during partitioned rewards.
+    partitioned_rewards_stake_account_stores_per_block: u64,
+
+    /// The set of parents including this bank
+    pub ancestors: Ancestors,
+
+    /// Hash of this Bank's state. Only meaningful after freezing.
+    hash: RwLock<Hash>,
+
+    /// Hash of this Bank's parent's state
+    parent_hash: Hash,
+
+    /// parent's slot
+    parent_slot: Slot,
+
+    /// slots to hard fork at
+    hard_forks: Arc<RwLock<HardForks>>,
+
+    /// The number of committed transactions since genesis.
+    transaction_count: AtomicU64,
+
+    /// The number of non-vote transactions committed since the most
+    /// recent boot from snapshot or genesis. This value is only stored in
+    /// blockstore for the RPC method "getPerformanceSamples". It is not
+    /// retained within snapshots, but is preserved in `Bank::new_from_parent`.
+    non_vote_transaction_count_since_restart: AtomicU64,
+
+    /// The number of transaction errors in this slot
+    transaction_error_count: AtomicU64,
+
+    /// The number of transaction entries in this slot
+    transaction_entries_count: AtomicU64,
+
+    /// The max number of transaction in an entry in this slot
+    transactions_per_entry_max: AtomicU64,
+
+    /// The number of entry bytes reserved for recording in this slot.
+    entry_bytes_consumed: EntryBytesBudget,
+
+    /// Bank tick height
+    tick_height: AtomicU64,
+
+    /// The number of signatures from valid transactions in this slot
+    signature_count: AtomicU64,
+
+    /// Total capitalization, used to calculate inflation
+    capitalization: AtomicU64,
+
+    // Bank max_tick_height
+    max_tick_height: u64,
+
+    /// The number of hashes in each tick. None value means hashing is disabled.
+    hashes_per_tick: RwLock<Option<u64>>,
+
+    /// The number of ticks in each slot.
+    ticks_per_slot: u64,
+
+    /// length of a slot in ns
+    pub ns_per_slot: u128,
+
+    /// genesis time, used for computed clock
+    genesis_creation_time: UnixTimestamp,
+
+    /// The number of slots per year, used for inflation
+    slots_per_year: f64,
+
+    /// Slot-scoped parameter history used for slot-relative parameter lookups.
+    slot_params: SlotParamsArchive,
+
+    /// Bank slot (i.e. block)
+    slot: Slot,
+
+    bank_id: BankId,
+
+    /// Bank epoch
+    epoch: Epoch,
+
+    /// Bank block_height
+    block_height: u64,
+
+    /// The leader who produced this block
+    leader: SlotLeader,
+
+    /// Track cluster signature throughput and adjust fee rate
+    pub(crate) fee_rate_governor: FeeRateGovernor,
+
+    /// latest rent collector, knows the epoch
+    rent_collector: RentCollector,
+
+    /// initialized from genesis
+    pub(crate) epoch_schedule: EpochSchedule,
+
+    /// inflation specs
+    inflation: Arc<RwLock<Inflation>>,
+
+    /// cache of vote_account and stake_account state for this fork
+    stakes_cache: StakesCache,
+
+    /// staked nodes on epoch boundaries, saved off when a bank.slot() is at
+    ///   a leader schedule calculation boundary
+    epoch_stakes: HashMap<Epoch, VersionedEpochStakes>,
+
+    /// A boolean reflecting whether any entries were recorded into the PoH
+    /// stream for the slot == self.slot
+    is_delta: AtomicBool,
+
+    /// Protocol-level rewards that were distributed by this bank
+    pub rewards: RwLock<Vec<(Pubkey, RewardInfo)>>,
+
+    pub cluster_type: Option<ClusterType>,
+
+    transaction_debug_keys: Option<Arc<HashSet<Pubkey>>>,
+
+    // Global configuration for how transaction logs should be collected across all banks
+    pub transaction_log_collector_config: Arc<RwLock<TransactionLogCollectorConfig>>,
+
+    // Logs from transactions that this Bank executed collected according to the criteria in
+    // `transaction_log_collector_config`
+    pub transaction_log_collector: Arc<RwLock<TransactionLogCollector>>,
+
+    pub feature_set: Arc<FeatureSet>,
+
+    /// Set of reserved account keys that cannot be write locked
+    reserved_account_keys: Arc<ReservedAccountKeys>,
+
+    /// callback function only to be called when dropping and should only be called once
+    pub drop_callback: RwLock<OptionalDropCallback>,
+
+    pub freeze_started: AtomicBool,
+
+    /// Whether ReplayStage should execute this bank from blockstore.
+    /// This defaults to true. Banks created for local block production opt out because BankingStage
+    /// executes them instead.
+    should_replay_from_blockstore: bool,
+
+    slot_cost_limits: CostTrackerLimits,
+    cost_tracker: RwLock<CostTracker>,
+
+    /// The initial accounts data size at the start of this Bank, before processing any transactions/etc
+    accounts_data_size_initial: u64,
+    /// The change to accounts data size in this Bank, due on-chain events (i.e. transactions)
+    accounts_data_size_delta_on_chain: AtomicI64,
+    /// The change to accounts data size in this Bank, due to off-chain events (i.e. rent collection)
+    accounts_data_size_delta_off_chain: AtomicI64,
+
+    epoch_reward_status: EpochRewardStatus,
+
+    transaction_processor: TransactionBatchProcessor,
+
+    /// Collected fee details
+    collector_fee_details: RwLock<CollectorFeeDetails>,
+
+    /// The compute budget to use for transaction execution.
+    compute_budget: Option<ComputeBudget>,
+
+    /// The max number of accounts that a transaction may lock.
+    transaction_account_lock_limit: Option<usize>,
+
+    /// Fee structure to use for assessing transaction fees.
+    fee_structure: FeeStructure,
+
+    /// The lattice hash of all accounts
+    ///
+    /// The value is only meaningful after freezing.
+    accounts_lt_hash: Mutex<AccountsLtHash>,
+
+    /// Track progress of the asynchronous accounts lt hashing for this Bank.
+    accounts_lt_hash_async_progress: Arc<AccountsLtHashAsyncProgress>,
+
+    /// The unique identifier for the corresponding block for this bank.
+    /// None for banks that have not yet completed replay or for leader banks as we cannot populate block_id
+    /// until bankless leader. Can be computed directly from shreds without needing to execute transactions.
+    block_id: RwLock<Option<BlockId>>,
+
+    /// Expected bank hash provided by block footer (if any). Set when processing footer; verified
+    /// later when the bank is frozen.
+    expected_bank_hash: RwLock<Option<Hash>>,
+
+    /// Accounts stats for computing the bank hash
+    bank_hash_stats: AtomicBankHashStats,
+
+    /// The cache of epoch rewards calculation results
+    /// This is used to avoid recalculating the same epoch rewards at epoch boundary.
+    /// The hashmap is keyed by parent_hash.
+    epoch_rewards_calculation_cache: Arc<Mutex<HashMap<Hash, Arc<PartitionedRewardsCalculation>>>>,
+
+    /// Block component processor for validating block headers/footers and clock bounds. We
+    /// currently write to this during replay, as we process block components one at a time, and
+    /// read from this once replay is complete.
+    pub block_component_processor: RwLock<BlockComponentProcessor>,
+
+    /// Cached Alpenglow migration state, derived from the genesis certificate account.
+    is_alpenglow: AtomicBool,
+
+    /// Coordinates transaction execution with retirement of an unfrozen Bank. Padding keeps the
+    /// frequently mutated lock state from sharing a cache line with unrelated Bank fields.
+    transaction_execution_gate: CachePadded<TransactionExecutionGate>,
+}
+
+#[derive(Default)]
+struct TransactionExecutionGate {
+    lock: RwLock<()>,
+    /// Reasons execution is closed. Bits are only set, never cleared.
+    state: AtomicU8,
+}
+
+impl TransactionExecutionGate {
+    const QUIESCE_REQUESTED: u8 = 1 << 0;
+    const REPLAY_CANCEL_REQUESTED: u8 = 1 << 1;
+}
+
+/// Proof that transaction execution has been admitted for a specific [`Bank`].
+///
+/// The guard is Bank-bound so guarded operations cannot accidentally use an execution token from
+/// a different Bank. Dropping it allows Bank retirement to make progress.
+#[must_use = "the transaction execution guard must be held while executing transactions"]
+pub struct TxExecutionGuard<'a> {
+    bank: &'a Bank,
+    _lock_guard: RwLockReadGuard<'a, ()>,
+}
+
+impl TxExecutionGuard<'_> {
+    /// Loads and executes transactions against the Bank that admitted this guard.
+    pub fn load_and_execute_transactions(
+        &self,
+        batch: &TransactionBatch<impl TransactionWithMeta>,
+        max_age: usize,
+        timings: &mut ExecuteTimings,
+        error_counters: &mut TransactionErrorMetrics,
+        processing_config: TransactionProcessingConfig,
+    ) -> LoadAndExecuteTransactionsOutput {
+        self.bank.do_load_and_execute_transactions(
+            batch,
+            max_age,
+            timings,
+            error_counters,
+            processing_config,
+        )
+    }
+
+    fn commit_transactions(
+        &self,
+        sanitized_txs: &[impl TransactionWithMeta],
+        processing_results: Vec<TransactionProcessingResult>,
+        processed_counts: &ProcessedTransactionCounts,
+        timings: &mut ExecuteTimings,
+    ) -> Vec<TransactionCommitResult> {
+        self.bank
+            .commit_transactions(sanitized_txs, processing_results, processed_counts, timings)
+    }
+}
+
+#[cfg(feature = "dev-context-only-utils")]
+#[derive(Debug)]
+pub struct BankTestConfig {
+    pub accounts_db_config: AccountsDbConfig,
+}
+
+#[cfg(feature = "dev-context-only-utils")]
+impl Default for BankTestConfig {
+    fn default() -> Self {
+        Self {
+            accounts_db_config: ACCOUNTS_DB_CONFIG_FOR_TESTING,
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct ProcessedTransactionCounts {
+    pub processed_transactions_count: u64,
+    pub processed_non_vote_transactions_count: u64,
+    pub processed_with_successful_result_count: u64,
+    pub signature_count: u64,
+}
+
+/// Account stats for computing the bank hash
+/// This struct is serialized and stored in the snapshot.
+#[repr(C)]
+#[cfg_attr(feature = "stable-abi", derive(StableAbi, StableAbiSample))]
+#[derive(Clone, Default, Debug, PartialEq, Eq, SchemaRead, SchemaWrite)]
+pub struct BankHashStats {
+    pub num_updated_accounts: u64,
+    pub num_removed_accounts: u64,
+    pub num_lamports_stored: u64,
+    pub total_data_len: u64,
+    pub num_executable_accounts: u64,
+}
+
+impl BankHashStats {
+    pub fn update<T: ReadableAccount>(&mut self, account: &T) {
+        if account.lamports() == 0 {
+            self.num_removed_accounts += 1;
+        } else {
+            self.num_updated_accounts += 1;
+        }
+        self.total_data_len = self
+            .total_data_len
+            .wrapping_add(account.data().len() as u64);
+        if account.executable() {
+            self.num_executable_accounts += 1;
+        }
+        self.num_lamports_stored = self.num_lamports_stored.wrapping_add(account.lamports());
+    }
+    pub fn accumulate(&mut self, other: &BankHashStats) {
+        self.num_updated_accounts += other.num_updated_accounts;
+        self.num_removed_accounts += other.num_removed_accounts;
+        self.total_data_len = self.total_data_len.wrapping_add(other.total_data_len);
+        self.num_lamports_stored = self
+            .num_lamports_stored
+            .wrapping_add(other.num_lamports_stored);
+        self.num_executable_accounts += other.num_executable_accounts;
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct AtomicBankHashStats {
+    pub num_updated_accounts: AtomicU64,
+    pub num_removed_accounts: AtomicU64,
+    pub num_lamports_stored: AtomicU64,
+    pub total_data_len: AtomicU64,
+    pub num_executable_accounts: AtomicU64,
+}
+
+impl AtomicBankHashStats {
+    pub fn new(stat: &BankHashStats) -> Self {
+        AtomicBankHashStats {
+            num_updated_accounts: AtomicU64::new(stat.num_updated_accounts),
+            num_removed_accounts: AtomicU64::new(stat.num_removed_accounts),
+            num_lamports_stored: AtomicU64::new(stat.num_lamports_stored),
+            total_data_len: AtomicU64::new(stat.total_data_len),
+            num_executable_accounts: AtomicU64::new(stat.num_executable_accounts),
+        }
+    }
+
+    pub fn accumulate(&self, other: &BankHashStats) {
+        self.num_updated_accounts
+            .fetch_add(other.num_updated_accounts, Relaxed);
+        self.num_removed_accounts
+            .fetch_add(other.num_removed_accounts, Relaxed);
+        self.total_data_len.fetch_add(other.total_data_len, Relaxed);
+        self.num_lamports_stored
+            .fetch_add(other.num_lamports_stored, Relaxed);
+        self.num_executable_accounts
+            .fetch_add(other.num_executable_accounts, Relaxed);
+    }
+
+    pub fn load(&self) -> BankHashStats {
+        BankHashStats {
+            num_updated_accounts: self.num_updated_accounts.load(Relaxed),
+            num_removed_accounts: self.num_removed_accounts.load(Relaxed),
+            num_lamports_stored: self.num_lamports_stored.load(Relaxed),
+            total_data_len: self.total_data_len.load(Relaxed),
+            num_executable_accounts: self.num_executable_accounts.load(Relaxed),
+        }
+    }
+}
+
+struct NewEpochBundle {
+    stake_history: CowStakeHistory,
+    /// Vote accounts computed from the stakes cache for the current
+    /// (distribution) epoch *before* applying any VAT filtering.
+    unfiltered_distribution_vote_accounts: VoteAccounts,
+    /// Current effective stake delegated to each vote account pubkey.
+    delegated_stakes: DelegatedStakes,
+    /// Stake amounts for the end of the rewarded epoch
+    reward_epoch_delegated_stakes: RewardEpochDelegatedStakes,
+    /// Delegations eligible for eviction when `remove_inactive_stakes`
+    /// is active.
+    inert_stake_delegations: Vec<Pubkey>,
+    /// Vote accounts computed from the stakes cache for the current
+    /// (distribution) epoch *after* applying VAT filtering.
+    filtered_distribution_vote_accounts: VoteAccounts,
+    rewards_calculation: Arc<PartitionedRewardsCalculation>,
+    calculate_activated_stake_time_us: u64,
+    update_rewards_with_thread_pool_time_us: u64,
+}
+
+impl Bank {
+    fn default_with_bank_rc(rc: BankRc) -> Self {
+        let partitioned_rewards_stake_account_stores_per_block = rc
+            .accounts
+            .accounts_db
+            .partitioned_epoch_rewards_config
+            .stake_account_stores_per_block;
+        let bank_id = rc.bank_id_generator.next();
+        let mut bank = Self {
+            rc,
+            status_cache: Arc::<RwLock<BankStatusCache>>::default(),
+            store_transaction_signatures_in_status_cache: !RuntimeConfig::default()
+                .skip_transaction_signatures_in_status_cache,
+            blockhash_queue: RwLock::<BlockhashQueue>::default(),
+            max_processing_age: MAX_PROCESSING_AGE,
+            partitioned_rewards_stake_account_stores_per_block,
+            ancestors: Ancestors::default(),
+            hash: RwLock::<Hash>::default(),
+            parent_hash: Hash::default(),
+            parent_slot: Slot::default(),
+            hard_forks: Arc::<RwLock<HardForks>>::default(),
+            transaction_count: AtomicU64::default(),
+            non_vote_transaction_count_since_restart: AtomicU64::default(),
+            transaction_error_count: AtomicU64::default(),
+            transaction_entries_count: AtomicU64::default(),
+            transactions_per_entry_max: AtomicU64::default(),
+            entry_bytes_consumed: EntryBytesBudget::new(DEFAULT_MAX_ENTRY_BYTES_PER_SLOT),
+            tick_height: AtomicU64::default(),
+            signature_count: AtomicU64::default(),
+            capitalization: AtomicU64::default(),
+            max_tick_height: u64::default(),
+            hashes_per_tick: RwLock::default(),
+            ticks_per_slot: u64::default(),
+            ns_per_slot: u128::default(),
+            genesis_creation_time: UnixTimestamp::default(),
+            slots_per_year: f64::default(),
+            slot_params: SlotParamsArchive::default(),
+            slot: Slot::default(),
+            bank_id,
+            epoch: Epoch::default(),
+            block_height: u64::default(),
+            leader: SlotLeader::default(),
+            fee_rate_governor: FeeRateGovernor::default(),
+            rent_collector: RentCollector::default(),
+            epoch_schedule: EpochSchedule::default(),
+            inflation: Arc::<RwLock<Inflation>>::default(),
+            stakes_cache: StakesCache::default(),
+            epoch_stakes: HashMap::<Epoch, VersionedEpochStakes>::default(),
+            is_delta: AtomicBool::default(),
+            rewards: RwLock::<Vec<(Pubkey, RewardInfo)>>::default(),
+            cluster_type: Option::<ClusterType>::default(),
+            transaction_debug_keys: Option::<Arc<HashSet<Pubkey>>>::default(),
+            transaction_log_collector_config: Arc::<RwLock<TransactionLogCollectorConfig>>::default(
+            ),
+            transaction_log_collector: Arc::<RwLock<TransactionLogCollector>>::default(),
+            feature_set: Arc::<FeatureSet>::default(),
+            reserved_account_keys: Arc::<ReservedAccountKeys>::default(),
+            drop_callback: RwLock::new(OptionalDropCallback(None)),
+            freeze_started: AtomicBool::default(),
+            should_replay_from_blockstore: true,
+            slot_cost_limits: CostTrackerLimits::default(),
+            cost_tracker: RwLock::<CostTracker>::default(),
+            accounts_data_size_initial: 0,
+            accounts_data_size_delta_on_chain: AtomicI64::new(0),
+            accounts_data_size_delta_off_chain: AtomicI64::new(0),
+            epoch_reward_status: EpochRewardStatus::default(),
+            transaction_processor: TransactionBatchProcessor::default(),
+            collector_fee_details: RwLock::new(CollectorFeeDetails::default()),
+            compute_budget: None,
+            transaction_account_lock_limit: None,
+            fee_structure: FeeStructure::default(),
+            accounts_lt_hash: Mutex::new(AccountsLtHash(LtHash::identity())),
+            accounts_lt_hash_async_progress: Arc::new(AccountsLtHashAsyncProgress::new()),
+            block_id: RwLock::new(None),
+            expected_bank_hash: RwLock::new(None),
+            bank_hash_stats: AtomicBankHashStats::default(),
+            epoch_rewards_calculation_cache: Arc::new(Mutex::new(HashMap::default())),
+            block_component_processor: RwLock::new(BlockComponentProcessor::default()),
+            is_alpenglow: AtomicBool::new(false),
+            transaction_execution_gate: CachePadded::new(TransactionExecutionGate::default()),
+        };
+
+        bank.transaction_processor =
+            TransactionBatchProcessor::new_uninitialized(bank.slot, bank.epoch);
+
+        bank.accounts_data_size_initial = bank.calculate_accounts_data_size().unwrap();
+
+        bank
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub fn new_from_genesis(
+        genesis_config: &GenesisConfig,
+        runtime_config: Arc<RuntimeConfig>,
+        paths: Vec<PathBuf>,
+        debug_keys: Option<Arc<HashSet<Pubkey>>>,
+        accounts_db_config: AccountsDbConfig,
+        accounts_update_notifier: Option<AccountsUpdateNotifier>,
+        #[cfg_attr(not(feature = "dev-context-only-utils"), expect(unused))]
+        leader_for_tests: Option<SlotLeader>,
+        exit: Arc<AtomicBool>,
+        #[cfg_attr(not(feature = "dev-context-only-utils"), expect(unused))] genesis_hash: Option<
+            Hash,
+        >,
+        #[cfg_attr(not(feature = "dev-context-only-utils"), expect(unused))] feature_set: Option<
+            FeatureSet,
+        >,
+    ) -> Self {
+        // Initialize the rewards thread pool while creating the first bank so
+        // the first epoch boundary crossing does not pay the cost.
+        let _rewards_calculation_thread_pool = rewards_calculation_thread_pool();
+        let accounts_db =
+            AccountsDb::new_with_config(paths, accounts_db_config, accounts_update_notifier, exit);
+        let accounts = Accounts::new(Arc::new(accounts_db));
+        let mut bank = Self::default_with_bank_rc(BankRc::new(accounts));
+        bank.rc
+            .accounts
+            .accounts_db
+            .notify_bank_creation(bank.slot(), None, bank.bank_id());
+        bank.ancestors = Ancestors::from(vec![(bank.slot(), bank.bank_id())]);
+        bank.compute_budget = runtime_config.compute_budget;
+        bank.store_transaction_signatures_in_status_cache =
+            !runtime_config.skip_transaction_signatures_in_status_cache;
+        if let Some(compute_budget) = &bank.compute_budget {
+            bank.transaction_processor
+                .set_execution_cost(compute_budget.to_cost());
+        }
+        bank.transaction_account_lock_limit = runtime_config.transaction_account_lock_limit;
+        bank.transaction_debug_keys = debug_keys;
+        bank.cluster_type = Some(genesis_config.cluster_type);
+
+        #[cfg(feature = "dev-context-only-utils")]
+        {
+            bank.feature_set = Arc::new(feature_set.unwrap_or_default());
+        }
+
+        #[cfg(not(feature = "dev-context-only-utils"))]
+        bank.process_genesis_config(genesis_config);
+        #[cfg(feature = "dev-context-only-utils")]
+        bank.process_genesis_config(genesis_config, leader_for_tests, genesis_hash);
+
+        bank.compute_and_apply_genesis_features();
+
+        // genesis needs stakes for all epochs up to the epoch implied by
+        //  slot = 0 and genesis configuration
+        {
+            let stakes = bank.get_top_epoch_stakes();
+            let stakes = SerdeStakesToStakeFormat::from(stakes);
+            for epoch in 0..=bank.get_leader_schedule_epoch(bank.slot) {
+                bank.epoch_stakes
+                    .insert(epoch, VersionedEpochStakes::new(stakes.clone(), epoch));
+            }
+            bank.update_stake_history(None);
+        }
+        bank.update_clock(None);
+        bank.update_rent();
+        bank.update_epoch_schedule();
+        bank.update_recent_blockhashes();
+        bank.update_last_restart_slot();
+        bank.transaction_processor
+            .fill_missing_sysvar_cache_entries(&bank);
+        if bank.get_alpenglow_genesis_certificate().is_some() {
+            bank.set_is_alpenglow();
+        }
+        bank
+    }
+
+    /// Create a new bank that points to an immutable checkpoint of another bank.
+    pub fn new_from_parent(parent: Arc<Bank>, leader: SlotLeader, slot: Slot) -> Self {
+        Self::_new_from_parent(parent, leader, slot, null_tracer())
+    }
+
+    pub fn new_from_parent_with_tracer(
+        parent: Arc<Bank>,
+        leader: SlotLeader,
+        slot: Slot,
+        reward_calc_tracer: impl RewardCalcTracer,
+    ) -> Self {
+        Self::_new_from_parent(parent, leader, slot, Some(reward_calc_tracer))
+    }
+
+    fn get_rent_collector_from(rent_collector: &RentCollector, epoch: Epoch) -> RentCollector {
+        rent_collector.clone_with_epoch(epoch)
+    }
+
+    fn _new_from_parent(
+        parent: Arc<Bank>,
+        leader: SlotLeader,
+        slot: Slot,
+        reward_calc_tracer: Option<impl RewardCalcTracer>,
+    ) -> Self {
+        let mut time = Measure::start("bank::new_from_parent");
+
+        parent.freeze();
+        assert_ne!(slot, parent.slot());
+
+        let epoch_schedule = parent.epoch_schedule().clone();
+        let epoch = epoch_schedule.get_epoch(slot);
+
+        let (rc, bank_rc_creation_time_us) = measure_us!({
+            let accounts_db = Arc::clone(&parent.rc.accounts.accounts_db);
+            BankRc {
+                accounts: Arc::new(Accounts::new(accounts_db)),
+                parent: RwLock::new(Some(Arc::clone(&parent))),
+                bank_id_generator: Arc::clone(&parent.rc.bank_id_generator),
+            }
+        });
+
+        let (status_cache, status_cache_time_us) = measure_us!(Arc::clone(&parent.status_cache));
+
+        let (fee_rate_governor, fee_components_time_us) = measure_us!(
+            FeeRateGovernor::new_derived(&parent.fee_rate_governor, parent.signature_count())
+        );
+
+        let bank_id = rc.bank_id_generator.next();
+        rc.accounts
+            .accounts_db
+            .notify_bank_creation(slot, Some(parent.slot()), bank_id);
+        let (blockhash_queue, blockhash_queue_time_us) =
+            measure_us!(RwLock::new(parent.blockhash_queue.read().unwrap().clone()));
+
+        let (stakes_cache, stakes_cache_time_us) =
+            measure_us!(StakesCache::new(parent.stakes_cache.stakes().clone()));
+
+        let (epoch_stakes, epoch_stakes_time_us) = measure_us!(parent.epoch_stakes.clone());
+
+        let (transaction_processor, builtin_program_ids_time_us) = measure_us!(
+            TransactionBatchProcessor::new_from(&parent.transaction_processor, slot, epoch)
+        );
+
+        let (transaction_debug_keys, transaction_debug_keys_time_us) =
+            measure_us!(parent.transaction_debug_keys.clone());
+
+        let (transaction_log_collector_config, transaction_log_collector_config_time_us) =
+            measure_us!(parent.transaction_log_collector_config.clone());
+
+        let (feature_set, feature_set_time_us) = measure_us!(parent.feature_set.clone());
+
+        let accounts_data_size_initial = parent.load_accounts_data_size();
+        let mut new = Self {
+            rc,
+            status_cache,
+            store_transaction_signatures_in_status_cache: parent
+                .store_transaction_signatures_in_status_cache,
+            slot,
+            bank_id,
+            epoch,
+            blockhash_queue,
+            max_processing_age: parent.max_processing_age,
+            partitioned_rewards_stake_account_stores_per_block: parent
+                .partitioned_rewards_stake_account_stores_per_block,
+            // TODO: clean this up, so much special-case copying...
+            hashes_per_tick: RwLock::new(parent.hashes_per_tick()),
+            ticks_per_slot: parent.ticks_per_slot,
+            ns_per_slot: parent.ns_per_slot,
+            genesis_creation_time: parent.genesis_creation_time,
+            slots_per_year: parent.slots_per_year,
+            slot_params: parent.slot_params.clone(),
+            epoch_schedule,
+            rent_collector: Self::get_rent_collector_from(&parent.rent_collector, epoch),
+            max_tick_height: slot
+                .checked_add(1)
+                .expect("max tick height addition overflowed")
+                .checked_mul(parent.ticks_per_slot)
+                .expect("max tick height multiplication overflowed"),
+            block_height: parent
+                .block_height
+                .checked_add(1)
+                .expect("block height addition overflowed"),
+            fee_rate_governor,
+            capitalization: AtomicU64::new(parent.capitalization()),
+            should_replay_from_blockstore: true,
+            inflation: parent.inflation.clone(),
+            transaction_count: AtomicU64::new(parent.transaction_count()),
+            non_vote_transaction_count_since_restart: AtomicU64::new(
+                parent.non_vote_transaction_count_since_restart(),
+            ),
+            transaction_error_count: AtomicU64::new(0),
+            transaction_entries_count: AtomicU64::new(0),
+            transactions_per_entry_max: AtomicU64::new(0),
+            entry_bytes_consumed: EntryBytesBudget::new(parent.entry_bytes_budget().slot_limit()),
+            // we will .clone_with_epoch() this soon after stake data update; so just .clone() for now
+            stakes_cache,
+            epoch_stakes,
+            parent_hash: parent.hash(),
+            parent_slot: parent.slot(),
+            leader,
+            ancestors: Ancestors::default(),
+            hash: RwLock::new(Hash::default()),
+            is_delta: AtomicBool::new(false),
+//! The `blockstore` module provides functions for parallel verification of the
+//! Proof of History ledger as well as iterative read, append write, and random
+//! access read to a persistent file-based ledger.
+
+#[cfg(feature = "dev-context-only-utils")]
+use crossbeam_channel::bounded;
+#[cfg(feature = "dev-context-only-utils")]
+use trees::{Tree, TreeWalk};
+use {
+    crate::{
+        ancestor_iterator::AncestorIterator,
+        blockstore::column::{TypedColumn, columns as cf},
+        blockstore_db::{
+            DBPinnableSlice, DBPinnedT, IteratorDirection, IteratorMode, LedgerColumn, Rocks,
+            WriteBatch,
+        },
+        blockstore_meta::*,
+        blockstore_options::{
+            BLOCKSTORE_DIRECTORY_ROCKS_LEVEL, BlockstoreOptions, LedgerColumnOptions,
+        },
+        next_slots_iterator::NextSlotsIterator,
+        shred::{
+            self, ErasureSetId, Payload, ProcessShredsStats, Shred, ShredFlags, ShredId, ShredType,
+            Shredder,
+            filter::{RETRANSMIT_SHRED_BATCH_SIZE, RetransmitSender, ShredRecoveryContext},
+            merkle::FecSetViolation,
+            merkle_tree::{MerkleTree, get_proof_size},
+        },
+        slot_stats::{ShredSource, SlotsStats},
+        transaction_address_lookup_table_scanner::scan_transaction,
+    },
+    agave_shred_wire_format::constants::{DATA_SHREDS_PER_FEC_BLOCK, SIZE_OF_MERKLE_PROOF_ENTRY},
+    agave_snapshots::unpack_genesis_archive,
+    agave_votor_messages::{
+        consensus_message::{Block, BlockId},
+        unverified_vote_message::UnverifiedCertificate,
+    },
+    bytes::Bytes,
+    crossbeam_channel::{Receiver, Sender, TrySendError},
+    dashmap::DashSet,
+    itertools::Itertools,
+    log::*,
+    lru::LruCache,
+    parking_lot::{FairMutex, FairMutexGuard},
+    rand::Rng,
+    rayon::iter::{IntoParallelIterator, ParallelIterator},
+    rocksdb::LiveFile,
+    solana_account::ReadableAccount,
+    solana_address_lookup_table_interface::state::AddressLookupTable,
+    solana_clock::{Slot, UnixTimestamp},
+    solana_entry::{
+        block_component::{
+            BlockComponent, ParsedBlockComponent, VersionedBlockFooter, VersionedBlockHeader,
+            VersionedBlockMarker, VersionedUpdateParent, finalization_certificates_from_footer,
+        },
+        block_component_parser,
+        entry::{Entry, EntryView, create_ticks},
+    },
+    solana_genesis_config::{DEFAULT_GENESIS_ARCHIVE, DEFAULT_GENESIS_FILE, GenesisConfig},
+    solana_hash::{HASH_BYTES, Hash},
+    solana_keypair::Keypair,
+    solana_measure::{measure::Measure, measure_us},
+    solana_metrics::datapoint_error,
+    solana_pubkey::Pubkey,
+    solana_runtime::{bank::Bank, leader_schedule_utils::leader_slot_index},
+    solana_sha256_hasher::hashv,
+    solana_signature::Signature,
+    solana_signer::Signer,
+    solana_svm_transaction::svm_message::SVMMessage,
+    solana_time_utils::timestamp,
+    solana_transaction::{TransactionVerificationMode, versioned::VersionedTransaction},
+    solana_transaction_status::{
+        ConfirmedTransactionStatusWithSignature, ConfirmedTransactionWithStatusMeta, EntrySummary,
+        RewardsAndNumPartitions, TransactionStatusMeta, TransactionWithStatusMeta,
+        VersionedConfirmedBlock, VersionedTransactionWithStatusMeta,
+    },
+    std::{
+        assert_matches,
+        cell::RefCell,
+        cmp,
+        collections::{
+            BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, btree_map::Entry as BTreeMapEntry,
+            hash_map::Entry as HashMapEntry,
+        },
+        convert::TryInto,
+        debug_assert_matches,
+        fmt::Write,
+        fs::{self, File},
+        io::Error as IoError,
+        num::NonZeroUsize,
+        ops::Range,
+        path::{Path, PathBuf},
+        rc::Rc,
+        sync::{
+            Arc, Mutex, MutexGuard, OnceLock, RwLock,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        },
+    },
+    tar,
+    tempfile::{Builder, TempDir},
+    thiserror::Error,
+    wincode::config::DefaultConfig,
+};
+
+pub mod blockstore_purge;
+pub mod cleanup_service;
+pub mod column;
+pub mod error;
+pub use {
+    crate::{
+        blockstore::error::{BlockstoreError, Result},
+        blockstore_db::{default_num_compaction_threads, default_num_flush_threads},
+        blockstore_meta::{OptimisticSlotMetaVersioned, SlotMeta},
+        blockstore_metrics::{BlockstoreInsertionMetrics, BlockstoreSwitchBankMetrics},
+    },
+    blockstore_purge::PurgeType,
+    cleanup_service::*,
+    rocksdb::properties as RocksProperties,
+};
+
+pub const SHRED_PROGRESS_SIGNAL_CHANNEL_CAPACITY: usize = 1;
+pub const MAX_COMPLETED_SLOTS_IN_CHANNEL: usize = 100_000;
+/// Maximum queued UpdateParent notifications from blockstore insertion to replay.
+///
+/// Replay also recovers by reading SlotMeta, so dropping this bounded signal is
+/// a latency event rather than the only source of truth. Keep this small enough
+/// that validators do not pay a large idle-memory cost for the channel.
+pub const MAX_UPDATE_PARENT_SIGNALS: usize = 4_096;
+/// Maximum queued first-shred notifications from blockstore insertion to Votor.
+pub const MAX_FIRST_SHRED_SIGNALS: usize = 1_024;
+// Update parent events are expected to be rare, so a small cache to avoid
+// hitting blockstore should suffice here. The "DoS" attack to cause cache churn
+// and misses is also expensive because it would involve malicious leader giving
+// up their future leader slots.
+const UPDATE_PARENT_SHRED_PARENT_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+
+pub type CompletedSlotsSender = Sender<Vec<Slot>>;
+pub type CompletedSlotsReceiver = Receiver<Vec<Slot>>;
+
+pub type UpdateParentSender = Sender<UpdateParentSignal>;
+pub type UpdateParentReceiver = Receiver<UpdateParentSignal>;
+
+pub type FirstShredSender = Sender<Slot>;
+pub type FirstShredReceiver = Receiver<Slot>;
+type UpdateParentShredParentKey = (BlockLocation, Slot, u32);
+type UpdateParentShredParentCache =
+    LruCache<UpdateParentShredParentKey, /* parent used for shred filtering */ Slot>;
+
+struct SignalUpdates {
+    has_shred_progress: bool,
+    newly_completed_slots_with_last_index: Vec<(u64, u64)>,
+    update_parent_signals: Vec<UpdateParentSignal>,
+    /// Slots with a block location that had no shreds before this batch and
+    /// received at least one. Sorted and deduplicated.
+    first_shred_slots: Vec<Slot>,
+}
+
+/// Effects produced while preparing SlotMeta chaining updates.
+///
+/// The caller must publish any reported topology change only after the write batch containing the
+/// corresponding metadata changes commits successfully.
+#[derive(Default)]
+struct ChainingEffects {
+    slot_meta_topology_changed: bool,
+}
+
+impl ChainingEffects {
+    #[inline]
+    fn merge(&mut self, other: Self) {
+        self.slot_meta_topology_changed |= other.slot_meta_topology_changed;
+    }
+}
+
+#[derive(Debug)]
+struct CertificateForwarder {
+    /// The certificate along with the slot # of the block it was present in
+    sender: Sender<(Slot, UnverifiedCertificate)>,
+}
+
+impl CertificateForwarder {
+    fn try_forward_certificate(&self, carrier_slot: Slot, certificate: UnverifiedCertificate) {
+        // It's fine to try send here as these certificates are not critical
+        let _ = self.sender.try_send((carrier_slot, certificate));
+    }
+
+    fn maybe_forward_block_footer_certificate(
+        &self,
+        blockstore: &Blockstore,
+        slot: Slot,
+        last_index: u64,
+    ) {
+        match blockstore.get_block_footer_certificates(slot, last_index) {
+            Ok(certificates) => {
+                for certificate in certificates {
+                    self.try_forward_certificate(slot, certificate);
+                }
+            }
+            Err(err) => warn!("failed to read block footer certificate for slot {slot}: {err}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateParentSignal {
+    /// Slot whose parent metadata was updated by an UpdateParent marker.
+    ///
+    /// This is only a wakeup for replay. Consumers must re-read SlotMeta/dead
+    /// state from blockstore so stale queued signals cannot override newer
+    /// parent metadata or a durable dead-slot decision.
+    pub slot: Slot,
+}
+
+// Contiguous, sorted and non-empty ranges of shred indices:
+//     completed_ranges[i].start < completed_ranges[i].end
+//     completed_ranges[i].end  == completed_ranges[i + 1].start
+// The ranges represent data shred indices that can reconstruct a block component.
+// In particular, the data shred at index
+//     completed_ranges[i].end - 1
+// has DATA_COMPLETE_SHRED flag.
+type CompletedRanges = Vec<Range<u32>>;
+
+#[derive(Default)]
+pub struct SignatureInfosForAddress {
+    pub infos: Vec<ConfirmedTransactionStatusWithSignature>,
+    pub found_before: bool,
+    pub found_until: bool,
+}
+
+#[derive(Error, Debug)]
+enum InsertDataShredError {
+    #[error("Data shred already exists in Blockstore")]
+    Exists,
+    #[error("Invalid data shred")]
+    InvalidShred,
+    #[error(transparent)]
+    BlockstoreError(#[from] BlockstoreError),
+}
+
+#[derive(Error, Debug)]
+enum InsertCodingShredError {
+    #[error("Coding shred already exists in Blockstore")]
+    Exists,
+    #[error("Invalid coding shred")]
+    InvalidShred,
+    #[error("Invalid coding shred erasure config")]
+    InvalidErasureConfig,
+    #[error(transparent)]
+    BlockstoreError(#[from] BlockstoreError),
+}
+
+enum WorkingEntry<T> {
+    Dirty(T), // Value has been modified with respect to the blockstore column
+    Clean(T), // Value matches what is currently in the blockstore column
+}
+
+impl<T> WorkingEntry<T> {
+    fn should_write(&self) -> bool {
+        matches!(self, Self::Dirty(_))
+    }
+}
+
+impl<T> AsRef<T> for WorkingEntry<T> {
+    fn as_ref(&self) -> &T {
+        match self {
+            Self::Dirty(value) => value,
+            Self::Clean(value) => value,
+        }
+    }
+}
+
+mod deferral;
+use deferral::{
+    AdmissionMeta, DeferredDataShred, DeferredDataShreds, ShredLookup, received_slot_complete,
+};
+
+/// Holds received shreds until the recovery worker finishes required SIMD-0504 checks.
+/// Storing these shreds would let replay read completed data before the checks finish.
+/// Keep them across insertion batches because the worker returns its results later.
+///
+/// The insertion mutex owns this state and protects both held data and blockstore writes.
+/// Insertion writes held shreds. Purges and block switches discard affected held shreds.
+/// The same lock prevents these operations from accessing the held data at the same time.
+/// No additional lock is needed.
+#[derive(Default)]
+pub(crate) struct ShredInsertionState {
+    deferred_shreds: DeferredDataShreds,
+    // The map owns one reference per FEC set. One task or its result owns the other.
+    // Do not schedule equal or weaker work while that second reference exists.
+    // Commit or drop releases it, so failed or discarded work can be retried.
+    // Purges and stronger requests replace the identity; insertion rejects old results.
+    recovery_work: ShredRecoveryWork,
+    // A rejected shred arrived while this slot had recovery or validation work.
+    // Wait for all current work to finish before deciding whether to mark it dead.
+    pending_dead_slots: BTreeSet<Slot>,
+}
+
+/// Insertion owns this map under its mutex. Tasks move their reference into results.
+/// Only task registration clones a reference, so a worker's token is obsolete when
+/// it has no map owner. The mode is fixed for the lifetime of each identity.
+type ShredRecoveryWork = BTreeMap<ErasureSetId, Arc<FecValidationMode>>;
+
+fn fec_recovery_pending(
+    work: &ShredRecoveryWork,
+    id: ErasureSetId,
+    mode: FecValidationMode,
+) -> bool {
+    work.get(&id)
+        .is_some_and(|owner| Arc::strong_count(owner) > 1 && **owner >= mode)
+}
+
+fn slot_recovery_pending(work: &ShredRecoveryWork, slot: Slot) -> bool {
+    let range = ErasureSetId::new(slot, 0)..=ErasureSetId::new(slot, u32::MAX);
+    work.range(range)
+        .any(|(_, owner)| Arc::strong_count(owner) > 1)
+}
+
+impl ShredInsertionState {
+    fn discard_slots(&mut self, first: Slot, last: Slot) {
+        if first <= last {
+            let range = ErasureSetId::new(first, 0)..=ErasureSetId::new(last, u32::MAX);
+            self.deferred_shreds
+                .extract_if(range.clone(), |_, _| true)
+                .for_each(drop);
+            self.recovery_work
+                .extract_if(range, |_, _| true)
+                .for_each(drop);
+            self.pending_dead_slots
+                .extract_if(first..=last, |_| true)
+                .for_each(drop);
+        }
+    }
+}
+
+pub struct InsertResults {
+    completed_data_set_infos: Vec<CompletedDataSetInfo>,
+    recovery_tasks: Vec<ShredRecoveryTask>,
+}
+
+/// Controls whether insertion sends recovery tasks and accepts recovery results.
+enum ShredRecoveryMode<'a> {
+    /// Insert incoming shreds without recovery tasks or results.
+    Disabled,
+    /// Insert reconstructed shreds and collect recovery tasks for incoming shreds.
+    Enabled {
+        batches: &'a mut [RecoveredShredBatch],
+        retransmit_sender: &'a RetransmitSender,
+        stricter_shred_validation_from: Option<Slot>,
+    },
+}
+
+/// FEC check modes, ordered from no additional checks to required validation.
+/// A stronger request replaces outstanding weaker work for the same FEC set.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FecValidationMode {
+    /// Recover missing shreds without the additional SIMD-0504 FEC checks.
+    Skip,
+    /// Check the FEC set and record the result. Do not use the result to block replay.
+    Observe,
+    /// Require successful validation before replay. Mark the slot dead if validation fails.
+    Enforce,
+}
+
+/// Inputs from the insertion working set for recovery and validation of one FEC set.
+/// Validation also uses this task when all data shreds are present.
+/// The inputs determine which shreds need reconstruction.
+/// The validation mode determines which checks to run and whether they control replay.
+pub struct ShredRecoveryTask {
+    /// FEC set for which insertion supplied enough shreds to run recovery.
+    erasure_set: ErasureSetId,
+    /// Newly stored shreds and any held completion shred. Send only after the write succeeds.
+    just_inserted_shreds: Vec<Shred>,
+    /// IDs of shreds already in blockstore for the recovery thread to load.
+    stored_shred_ids: Vec<ShredId>,
+    // Root metadata is immutable until the slot is purged or its block is switched.
+    // Carry the full record so result insertion can reuse it under the same work identity.
+    merkle_root_meta: MerkleRootMeta,
+    validation_mode: FecValidationMode,
+    // Move this reference into the result. Dropping either retires the work.
+    recovery_work: Option<Arc<FecValidationMode>>,
+}
+
+impl ShredRecoveryTask {
+    /// Purge or replacement removed the map owner. This task can no longer be applied.
+    pub fn is_obsolete(&self) -> bool {
+        self.recovery_work
+            .as_ref()
+            .is_some_and(|work| Arc::strong_count(work) == 1)
+    }
+
+    pub fn requires_validation(&self) -> bool {
+        self.validation_mode == FecValidationMode::Enforce
+    }
+
+    pub fn erasure_set(&self) -> ErasureSetId {
+        self.erasure_set
+    }
+
+    /// Validation can still be pending when all data shreds are present.
+    pub fn must_check_completed_set(&self) -> bool {
+        self.validation_mode != FecValidationMode::Skip
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FecSetCheckResult {
+    Passed,
+    Failed,
+    RebuildFailed,
+}
+
+/// Recovery and validation results for one FEC set.
+///
+/// The recovery worker adds reconstructed shreds and the validation result.
+/// Insertion accepts a result only if it belongs to the FEC set's current work.
+/// This rejects results whose inputs could have changed during recovery.
+/// Shreds are retransmitted only after the blockstore write succeeds.
+pub struct RecoveredShredBatch {
+    /// Identifies the FEC set from which these shreds were reconstructed.
+    erasure_set: ErasureSetId,
+    /// Reconstructed shred payloads to retransmit after successful insertion.
+    retransmit_shreds: Vec<Payload>,
+    /// Reconstructed data shreds to insert into blockstore.
+    data_shreds: Vec<Shred>,
+    merkle_root_meta: Option<MerkleRootMeta>,
+    fec_set_check: Option<FecSetCheckResult>,
+    validation_mode: FecValidationMode,
+    // Keep this reference until insertion commits or discards the result.
+    recovery_work: Option<Arc<FecValidationMode>>,
+}
+
+impl RecoveredShredBatch {
+    fn merkle_root(&self) -> Option<Hash> {
+        self.merkle_root_meta
+            .as_ref()
+            .and_then(MerkleRootMeta::merkle_root)
+    }
+
+    pub fn requires_validation(&self) -> bool {
+        self.validation_mode == FecValidationMode::Enforce
+    }
+
+    /// Return whether this batch has a required SIMD-0504 validation result.
+    /// Insertion clears results whose Merkle root no longer matches the stored block.
+    #[cfg(test)]
+    fn has_validation_verdict(&self) -> bool {
+        self.validation_mode == FecValidationMode::Enforce
+            && self.merkle_root_meta.is_some()
+            && self.fec_set_check.is_some()
+    }
+
+    pub fn erasure_set(&self) -> ErasureSetId {
+        self.erasure_set
+    }
+
+    /// Clear the results but keep the buffers, FEC set ID, and validation mode.
+    fn clear(&mut self) {
+        self.retransmit_shreds.clear();
+        self.data_shreds.clear();
+        self.merkle_root_meta = None;
+        self.fec_set_check = None;
+        self.recovery_work = None;
+    }
+}
+
+#[allow(clippy::large_enum_variant)]
+pub enum ConfirmedBlockComponent {
+    EntryBatch(Vec<EntrySummary>),
+    BlockMarker(VersionedBlockMarker),
+}
+
+pub struct VersionedConfirmedBlockWithComponents {
+    pub block: VersionedConfirmedBlock,
+    pub components: Vec<ConfirmedBlockComponent>,
+}
+
+/// A "complete data set" is a range of [`Shred`]s that combined in sequence carry a single
+/// serialized [`Vec<Entry>`].
+///
+/// Services such as the `WindowService` for a TVU, and `ReplayStage` for a TPU, piece together
+/// these sets by inserting shreds via direct or indirect calls to
+/// [`Blockstore::insert_shreds_with_recovered()`].
+///
+/// `solana_core::completed_data_sets_service::CompletedDataSetsService` is the main receiver of
+/// `CompletedDataSetInfo`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CompletedDataSetInfo {
+    /// [`Slot`] to which the [`Shred`]s in this set belong.
+    pub slot: Slot,
+    /// Data [`Shred`]s' indices in this set.
+    pub indices: Range<u32>,
+}
+
+#[cfg(feature = "dev-context-only-utils")]
+pub struct BlockstoreSignals {
+    pub blockstore: Blockstore,
+    pub shred_progress_receiver: Receiver<()>,
+    pub completed_slots_receiver: CompletedSlotsReceiver,
+    pub update_parent_receiver: UpdateParentReceiver,
+}
+
+struct SwitchBlockLock(FairMutex<()>);
+
+struct SwitchBlockGuard<'a> {
+    _guard: FairMutexGuard<'a, ()>,
+}
+
+impl SwitchBlockLock {
+    fn lock(&self) -> SwitchBlockGuard<'_> {
+        SwitchBlockGuard {
+            _guard: self.0.lock(),
+        }
+    }
+}
+
+// ledger window
+pub struct Blockstore {
+    ledger_path: PathBuf,
+    db: Arc<Rocks>,
+
+    // Shred insertion column families
+    data_shred_cf: LedgerColumn<cf::ShredData>,
+    code_shred_cf: LedgerColumn<cf::ShredCode>,
+    meta_cf: LedgerColumn<cf::SlotMeta>,
+    index_cf: LedgerColumn<cf::Index>,
+    erasure_meta_cf: LedgerColumn<cf::ErasureMeta>,
+    merkle_root_meta_cf: LedgerColumn<cf::MerkleRootMeta>,
+    double_merkle_meta_cf: LedgerColumn<cf::DoubleMerkleMeta>,
+    orphans_cf: LedgerColumn<cf::Orphans>,
+    duplicate_slots_cf: LedgerColumn<cf::DuplicateSlots>,
+
+    // Shred insertion column families for handling Alpenglow alternate blocks
+    alt_data_shred_cf: LedgerColumn<cf::AlternateShredData>,
+    alt_meta_cf: LedgerColumn<cf::AlternateSlotMeta>,
+    alt_index_cf: LedgerColumn<cf::AlternateIndex>,
+    alt_merkle_root_meta_cf: LedgerColumn<cf::AlternateMerkleRootMeta>,
+
+    // Block status column families
+    bank_hash_cf: LedgerColumn<cf::BankHash>,
+    optimistic_slots_cf: LedgerColumn<cf::OptimisticSlots>,
+    roots_cf: LedgerColumn<cf::Root>,
+    dead_slots_cf: LedgerColumn<cf::DeadSlots>,
+
+    // Block and transaction metadata column families (for RPC)
+    block_height_cf: LedgerColumn<cf::BlockHeight>,
+    blocktime_cf: LedgerColumn<cf::Blocktime>,
+    rewards_cf: LedgerColumn<cf::Rewards>,
+    transaction_status_cf: LedgerColumn<cf::TransactionStatus>,
+    transaction_memos_cf: LedgerColumn<cf::TransactionMemos>,
+    address_signatures_cf: LedgerColumn<cf::AddressSignatures>,
+    perf_samples_cf: LedgerColumn<cf::PerfSamples>,
+
+    max_root: AtomicU64,
+    insert_shreds_lock: Mutex<ShredInsertionState>,
+    switch_block_lock: SwitchBlockLock,
+    /// Signals when an insert advances the contiguous shreds of a parent-connected slot.
+    shred_progress_signal: OnceLock<Sender<()>>,
+    completed_slots_senders: Mutex<Vec<CompletedSlotsSender>>,
+    slot_meta_topology_generation: AtomicU64,
+    update_parent_signals: Mutex<Vec<UpdateParentSender>>,
+    /// Stable shred-header parent for recent UpdateParent slots.
+    ///
+    /// After UpdateParent, `SlotMeta.parent_slot` contains the effective replay
+    /// parent, but all shreds in the slot must still use the original shred
+    /// parent. This tiny cache avoids a blockstore lookup for each later shred
+    /// in small insertion batches.
+    update_parent_shred_parent_cache: Mutex<UpdateParentShredParentCache>,
+    certificate_forwarder: OnceLock<CertificateForwarder>,
+    /// Set once, before live shred insertion starts. Insertions that happen
+    /// before registration are not reported.
+    first_shred_sender: OnceLock<FirstShredSender>,
+    pub lowest_cleanup_slot: RwLock<Slot>,
+    // A sender that feeds into the BlockstoreCleanupService request channel
+    // to enable manual Blockstore purge requests to be issued
+    pub(crate) manual_purge_request_sender: Mutex<Option<Sender<Slot>>>,
+    pub slots_stats: SlotsStats,
+}
+
+pub struct IndexMetaWorkingSetEntry {
+    index: Index,
+    /// true if this location had no shreds when this struct was created.
+    was_empty: bool,
+    /// true only if at least one shred for this Index was inserted since the time this struct was
+    /// created.
+    did_insert_occur: bool,
+}
+
+/// The in-memory data structure for updating entries in the column family
+/// [`cf::SlotMeta`].
+pub struct SlotMetaWorkingSetEntry {
+    /// The dirty version of the `SlotMeta` which might not be persisted
+    /// to the blockstore yet.
+    new_slot_meta: Rc<RefCell<SlotMeta>>,
+    /// The latest version of the `SlotMeta` that was persisted in the
+    /// blockstore.  If None, it means the current slot is new to the
+    /// blockstore.
+    old_slot_meta: Option<SlotMeta>,
+    // Metadata for insertion checks, including held shreds. Do not store it in blockstore.
+    // Build it once per slot in a batch, then update it as shreds are accepted.
+    admission_meta: Option<AdmissionMeta>,
+    /// True only if at least one shred for this SlotMeta was inserted since
+    /// this struct was created.
+    did_insert_occur: bool,
+}
+
+/// Whether a received data shred entered the write batch or is waiting for validation.
+#[derive(Debug)]
+enum DataShredInsertion {
+    Inserted,
+    Deferred,
+}
+
+struct ShredInsertionTracker<'batch> {
+    // Map which contains data shreds that have just been inserted. They will
+    // later be written to `cf::ShredData` or `cf::AlternateShredData`
+    just_inserted_shreds: HashMap<(BlockLocation, ShredId), Shred>,
+    // In-memory map that maintains the dirty copy of the erasure meta.  It will
+    // later be written to `cf::ErasureMeta`
+    erasure_metas: BTreeMap<ErasureSetId, WorkingEntry<ErasureMeta>>,
+    // In-memory map that maintains the dirty copy of the merkle root meta. It
+    // will later be written to `cf::MerkleRootMeta` or `cf::AlternateMerkleRootMeta`
+    merkle_root_metas: HashMap<(BlockLocation, ErasureSetId), WorkingEntry<MerkleRootMeta>>,
+    // In-memory map that maintains the dirty copy of the index meta.  It will
+    // later be written to `cf::SlotMeta` or `cf::AlternateSlotMeta`
+    slot_meta_working_set: HashMap<(BlockLocation, Slot), SlotMetaWorkingSetEntry>,
+    // In-memory map that maintains the dirty copy of the index meta.  It will
+    // later be written to `cf::Index` or `cf::AlternateIndex`
+    index_working_set: HashMap<(BlockLocation, Slot), IndexMetaWorkingSetEntry>,
+    // Collection of the current blockstore writes which will be committed
+    // atomically.
+    write_batch: &'batch mut WriteBatch,
+    // Time spent on loading or creating the index meta entry from the db
+    index_meta_time_us: u64,
+    // Collection of recently completed data sets (data portion of erasure batch)
+    newly_completed_data_sets: Vec<CompletedDataSetInfo>,
+    // First slot for which SIMD-0504 is effective, if known
+    stricter_shred_validation_from: Option<Slot>,
+    // Held data belongs to the blockstore insertion lock, including across batches.
+    deferred_shreds: Option<&'batch mut DeferredDataShreds>,
+    defer_completion: bool,
+    pending_dead_slots: Option<&'batch mut BTreeSet<Slot>>,
+    recovery_work: Option<&'batch ShredRecoveryWork>,
+}
+
+impl<'batch> ShredInsertionTracker<'batch> {
+    fn new(shred_num: usize, write_batch: &'batch mut WriteBatch) -> Self {
+        Self {
+            just_inserted_shreds: HashMap::with_capacity(shred_num),
+            erasure_metas: BTreeMap::new(),
+            merkle_root_metas: HashMap::new(),
+            slot_meta_working_set: HashMap::new(),
+            index_working_set: HashMap::new(),
+            write_batch,
+            index_meta_time_us: 0,
+            newly_completed_data_sets: vec![],
+            stricter_shred_validation_from: None,
+            deferred_shreds: None,
+            defer_completion: false,
+            pending_dead_slots: None,
+            recovery_work: None,
+        }
+    }
+}
+
+/// What to do with an erasure set after a batch of shreds was inserted.
+struct FecSetActions {
+    /// Data and coding shreds in the insertion index, excluding held shreds.
+    num_shreds: usize,
+    /// Some data shreds are missing but enough shreds are present for recovery.
+    recover_missing_data_shreds: bool,
+    /// This insertion first supplied enough shreds to rebuild the FEC set.
+    /// Schedule its check even if all data shreds are present.
+    /// The check is not complete until the worker returns its result.
+    ///
+    /// Insertion is serialized by `insert_shreds_lock`, so this holds in at
+    /// most one batch for each erasure set (unless its shreds are purged).
+    run_fec_checks: bool,
+}
+
+fn fec_set_actions(
+    index: &Index,
+    erasure_set: ErasureSetId,
+    erasure_meta: Option<&ErasureMeta>,
+    num_inserted: usize,
+) -> FecSetActions {
+    let Range { start, end } = erasure_set.data_shred_indices();
+    let num_data = index.data().count_range(u64::from(start)..u64::from(end));
+    // Without erasure metadata, the set contains only data shreds.
+    let num_coding = erasure_meta.map_or(0, |erasure_meta| {
+        index
+            .coding()
+            .count_range(erasure_meta.coding_shreds_indices())
+    });
+    let num_shreds = num_data + num_coding;
+    // Any 32 shreds are enough to rebuild the set.
+    // With 31 data shreds and 1 coding shred, recover the missing data shred.
+    // With 32 data shreds, validate the set without data recovery.
+    let can_rebuild = num_shreds >= DATA_SHREDS_PER_FEC_BLOCK;
+    // True only in the batch which first brings the set to the rebuild threshold.
+    let just_crossed_recovery_threshold =
+        can_rebuild && num_shreds.saturating_sub(num_inserted) < DATA_SHREDS_PER_FEC_BLOCK;
+    // Keep scheduling recovery while data is missing. An earlier task can still
+    // be queued or have been discarded. The worker skips sets already completed.
+    let recover_missing_data_shreds = can_rebuild && num_data < DATA_SHREDS_PER_FEC_BLOCK;
+    FecSetActions {
+        num_shreds,
+        recover_missing_data_shreds,
+        run_fec_checks: just_crossed_recovery_threshold,
+    }
+}
+
+impl SlotMetaWorkingSetEntry {
+    /// Construct a new SlotMetaWorkingSetEntry with the specified `new_slot_meta`
+    /// and `old_slot_meta`.  `did_insert_occur` is set to false.
+    fn new(new_slot_meta: Rc<RefCell<SlotMeta>>, old_slot_meta: Option<SlotMeta>) -> Self {
+        Self {
+            new_slot_meta,
+            old_slot_meta,
+            admission_meta: None,
+            did_insert_occur: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ParentInfo {
+    /// Parent block to expose through SlotMeta and replay.
+    pub(crate) parent_block: Block,
+    /// Zero for the block header parent; non-zero when populated by UpdateParent.
+    pub(crate) replay_fec_set_index: u32,
+}
+
+impl ParentInfo {
+    /// Read the currently persisted parent metadata, if enough information has
+    /// been written to distinguish it from an old/default SlotMeta.
+    fn from_slot_meta(slot_meta: &SlotMeta) -> Option<Self> {
+        let parent_slot = slot_meta.parent_slot?;
+        let parent_info = ParentInfo {
+            parent_block: Block {
+                slot: parent_slot,
+                block_id: slot_meta.parent_block_id,
+            },
+            replay_fec_set_index: slot_meta.replay_fec_set_index,
+        };
+        (parent_info.has_update_parent() || parent_info.parent_block.block_id != BlockId::default())
+            .then_some(parent_info)
+    }
+
+    /// Try to parse a `ParentInfo` from a block header in the first shred
+    /// (index 0) of a slot.
+    fn maybe_parse_block_header(current_shred: &Shred) -> Option<Self> {
+        // Block headers only occur at index 0
+        if current_shred.index() != 0 {
+            return None;
+        }
+
+        let payload = current_shred.data().ok()?;
+
+        if !BlockComponent::infer_is_block_marker(payload).unwrap_or(false) {
+            return None;
+        }
+
+        let component: BlockComponent = wincode::deserialize(payload).ok()?;
+        let VersionedBlockMarker::V1(marker) = component.as_marker()?;
+        let VersionedBlockHeader::V1(header) = marker.as_block_header()?;
+
+        Some(ParentInfo {
+            parent_block: Block {
+                slot: header.parent_slot,
+                block_id: header.parent_block_id,
+            },
+            replay_fec_set_index: 0,
+        })
+    }
+
+    /// Validate compatibility between two `ParentInfo` values.
+    ///
+    /// Returns `Ok(true)` if the new value should replace the previous one,
+    /// `Ok(false)` if it should not, or `Err` if they are incompatible.
+    fn should_write_parent_info(slot: Slot, new: &ParentInfo, prev: &ParentInfo) -> Result<bool> {
+        let (update_parent_info, block_header_parent_info, should_write) = match (
+            new.populated_from_block_header(),
+            prev.populated_from_block_header(),
+        ) {
+            // New is BlockHeader, prev is UpdateParent
+            // UpdateParent takes precedence, so don't overwrite
+            (true, false) => (prev, new, false),
+            // New is UpdateParent, prev is BlockHeader
+            // Validate and allow UpdateParent to replace BlockHeader
+            (false, true) => (new, prev, true),
+            // Both are UpdateParent - ensure they match
+            (false, false) if new == prev => return Ok(false),
+            (false, false) => return Err(BlockstoreError::MultipleUpdateParents(slot)),
+            // Both are block headers - ensure they match
+            (true, true) if new == prev => return Ok(false),
+            (true, true) => return Err(BlockstoreError::BlockComponentMismatch(slot)),
+        };
+
+        // Validate that the UpdateParent is compatible with the BlockHeader
+        if update_parent_info.block() == block_header_parent_info.block() {
+            return Err(BlockstoreError::UpdateParentMatchesBlockHeader(slot));
+        }
+
+        if update_parent_info.parent_block.slot > block_header_parent_info.parent_block.slot {
+            return Err(BlockstoreError::UpdateParentSlotGreaterThanBlockHeader(
+                slot,
+            ));
+        }
+
+        Ok(should_write)
+    }
+
+    /// True when this metadata came from an `UpdateParent` marker.
+    fn has_update_parent(&self) -> bool {
+        self.replay_fec_set_index > 0
+    }
+
+    fn validate_update_parent_slot(&self, slot: Slot) -> Result<()> {
+        if self.has_update_parent() && leader_slot_index(slot) != 0 {
+            return Err(BlockstoreError::UpdateParentNotFirstInLeaderWindow(slot));
+        }
+
+        Ok(())
+    }
+
+    /// True when this metadata came from the slot's block header.
+    fn populated_from_block_header(&self) -> bool {
+        self.replay_fec_set_index == 0
+    }
+
+    /// Parent slot and block id as a single comparable value.
+    fn block(&self) -> Block {
+        self.parent_block
+    }
+
+    /// Validate this parent against both ledger ancestry and the shred header.
+    ///
+    /// UpdateParent is allowed to choose the shred-header parent slot or an
+    /// older parent slot; block headers must exactly match the shred header.
+    /// The shred header has no parent block id, so same-slot UpdateParent
+    /// switches remain legal for duplicate parent blocks.
+    fn validate_shred_parent(&self, slot: Slot, shred_parent_slot: Slot, root: Slot) -> Result<()> {
+        if !verify_shred_slots(slot, self.parent_block.slot, root) {
+            return Err(BlockstoreError::InvalidParentInfo {
+                slot,
+                parent_slot: self.parent_block.slot,
+                root,
+            });
+        }
+
+        if self.populated_from_block_header() && self.parent_block.slot != shred_parent_slot {
+            return Err(BlockstoreError::BlockHeaderParentMismatch {
+                slot,
+                block_header_parent_slot: self.parent_block.slot,
+                shred_parent_slot,
+            });
+        }
+
+        if self.has_update_parent() && self.parent_block.slot > shred_parent_slot {
+            return Err(BlockstoreError::UpdateParentSlotGreaterThanShredParent {
+                slot,
+                update_parent_slot: self.parent_block.slot,
+                shred_parent_slot,
+            });
+        }
+
+        Ok(())
+    }
+}
+
+impl Blockstore {
+    pub fn ledger_path(&self) -> &PathBuf {
+        &self.ledger_path
+    }
+
+    /// Wires the channel used to signal when an insert advances the contiguous shreds of a
+    /// parent-connected slot.
+    pub fn set_shred_progress_signal(&self, sender: Sender<()>) {
+        self.shred_progress_signal
+            .set(sender)
+            .expect("shred progress signal already set");
+    }
+
+    /// Wires the channel used to hand certificates recovered from blockstore to the BLS
+    /// sigverifier.
+    ///
+    /// The accompanying slot is the carrier slot whose entries contained the certificate, while
+    /// the slot in the certificate is the block being certified. The carrier slot attributes an
+    /// invalid certificate to the leader that included it.
+    pub fn set_certificate_sender(&self, sender: Sender<(Slot, UnverifiedCertificate)>) {
+        self.certificate_forwarder
+            .set(CertificateForwarder { sender })
+            .expect("certificate sender already set");
+    }
+
+    /// Registers the receiver of first-shred notifications.
+    ///
+    /// After a shred insertion batch commits, Blockstore sends each slot whose block location
+    /// received its first shred in that batch.
+    ///
+    /// Panics if called twice.
+    pub fn set_first_shred_sender(&self, sender: FirstShredSender) {
+        self.first_shred_sender
+            .set(sender)
+            .expect("first shred sender already set");
+    }
+
+    /// Returns whether a first-shred notification sender has been registered.
+    #[cfg(feature = "dev-context-only-utils")]
+    pub fn has_first_shred_sender(&self) -> bool {
+        self.first_shred_sender.get().is_some()
+    }
+
+    /// Opens a Ledger in directory, provides "infinite" window of shreds
+    pub fn open(ledger_path: &Path) -> Result<Blockstore> {
+        Self::do_open(ledger_path, BlockstoreOptions::default())
+    }
+
+    pub fn open_with_options(ledger_path: &Path, options: BlockstoreOptions) -> Result<Blockstore> {
+        Self::do_open(ledger_path, options)
+    }
+
+    fn do_open(ledger_path: &Path, options: BlockstoreOptions) -> Result<Blockstore> {
+        fs::create_dir_all(ledger_path)?;
+        let blockstore_path = ledger_path.join(BLOCKSTORE_DIRECTORY_ROCKS_LEVEL);
+
+        // Open the database
+        let mut measure = Measure::start("blockstore open");
+        info!("Opening blockstore at {blockstore_path:?}");
+        let db = Arc::new(Rocks::open(blockstore_path, options)?);
+
+        let data_shred_cf = db.column();
+        let code_shred_cf = db.column();
+        let meta_cf = db.column();
+        let index_cf = db.column();
+        let erasure_meta_cf = db.column();
+        let merkle_root_meta_cf = db.column();
+        let double_merkle_meta_cf = db.column();
+        let orphans_cf = db.column();
+        let duplicate_slots_cf = db.column();
+
+        let alt_data_shred_cf = db.column();
+        let alt_meta_cf = db.column();
+        let alt_index_cf = db.column();
+        let alt_merkle_root_meta_cf = db.column();
+
+        let bank_hash_cf = db.column();
+        let optimistic_slots_cf = db.column();
+        let roots_cf = db.column();
+        let dead_slots_cf = db.column();
+
+        let block_height_cf = db.column();
+        let blocktime_cf = db.column();
+        let rewards_cf = db.column();
+        let transaction_status_cf = db.column();
+        let transaction_memos_cf = db.column();
+        let address_signatures_cf = db.column();
+        let perf_samples_cf = db.column();
+
+        // Get max root or 0 if it doesn't exist
+        let max_root = roots_cf
+            .iter(IteratorMode::End)?
+            .next()
+            .map(|(slot, _)| slot)
+            .unwrap_or(0);
+        let max_root = AtomicU64::new(max_root);
+
+        measure.stop();
+        info!("Opening blockstore done; {measure}");
+        let blockstore = Blockstore {
+            ledger_path: ledger_path.to_path_buf(),
+            db,
+            address_signatures_cf,
+            bank_hash_cf,
+            block_height_cf,
+            blocktime_cf,
+            code_shred_cf,
+            data_shred_cf,
+            dead_slots_cf,
+            orphans_cf,
+            duplicate_slots_cf,
+            erasure_meta_cf,
+            index_cf,
+            merkle_root_meta_cf,
+            double_merkle_meta_cf,
+            meta_cf,
+            optimistic_slots_cf,
+            perf_samples_cf,
+            rewards_cf,
+            roots_cf,
+            transaction_memos_cf,
+            transaction_status_cf,
+            alt_meta_cf,
+            alt_index_cf,
+            alt_data_shred_cf,
+            alt_merkle_root_meta_cf,
+
+            shred_progress_signal: OnceLock::new(),
+            completed_slots_senders: Mutex::default(),
+            slot_meta_topology_generation: AtomicU64::default(),
+            update_parent_signals: Mutex::default(),
+            update_parent_shred_parent_cache: Mutex::new(LruCache::new(
+                UPDATE_PARENT_SHRED_PARENT_CACHE_CAPACITY,
+            )),
+            certificate_forwarder: OnceLock::new(),
+            first_shred_sender: OnceLock::new(),
+            insert_shreds_lock: Mutex::default(),
+            switch_block_lock: SwitchBlockLock(FairMutex::new(())),
+            max_root,
+            lowest_cleanup_slot: RwLock::<Slot>::default(),
+            manual_purge_request_sender: Mutex::default(),
+            slots_stats: SlotsStats::default(),
+        };
+
+        Ok(blockstore)
+    }
+
+    #[cfg(feature = "dev-context-only-utils")]
+    pub fn open_with_signal(
+        ledger_path: &Path,
+        options: BlockstoreOptions,
+    ) -> Result<BlockstoreSignals> {
+        let (shred_progress_signal, shred_progress_receiver) =
+            bounded(SHRED_PROGRESS_SIGNAL_CHANNEL_CAPACITY);
+        let blockstore = Self::open_with_options(ledger_path, options)?;
+        blockstore.set_shred_progress_signal(shred_progress_signal);
+        let (completed_slots_sender, completed_slots_receiver) =
+            bounded(MAX_COMPLETED_SLOTS_IN_CHANNEL);
+        let (update_parent_sender, update_parent_receiver) = bounded(MAX_UPDATE_PARENT_SIGNALS);
+
+        blockstore.add_completed_slots_signal(completed_slots_sender);
+        blockstore.add_update_parent_signal(update_parent_sender);
+
+        Ok(BlockstoreSignals {
+            blockstore,
+            shred_progress_receiver,
+            completed_slots_receiver,
+            update_parent_receiver,
+        })
+    }
+
+    #[cfg(feature = "dev-context-only-utils")]
+    pub fn add_tree(
+        &self,
+        forks: Tree<Slot>,
+        is_orphan: bool,
+        is_slot_complete: bool,
+        num_ticks: u64,
+        starting_hash: Hash,
+    ) {
+        let mut walk = TreeWalk::from(forks);
+        let mut blockhashes = HashMap::new();
+        let mut merkle_roots: HashMap<Slot, Hash> = HashMap::new();
+        while let Some(visit) = walk.get() {
+            let slot = *visit.node().data();
+            if self.meta(slot).unwrap().is_some() && self.orphan(slot).unwrap().is_none() {
+                // If slot exists in blockstore and is not an orphan, then skip it
+                walk.forward();
+                continue;
+            }
+            let parent = walk.get_parent().map(|n| *n.data());
+//! The `Poh` module provides an object for generating a Proof of History.
+use {
+    log::*,
+    solana_hash::Hash,
+    solana_sha256_hasher::{hash, hashv},
+    std::time::{Duration, Instant},
+};
+
+const LOW_POWER_MODE: u64 = u64::MAX;
+
+pub struct Poh {
+    pub hash: Hash,
+    num_hashes: u64,
+    hashes_per_tick: u64,
+    remaining_hashes_until_tick: u64,
+    tick_number: u64,
+    slot_start_time: Instant,
+}
+
+#[derive(Debug)]
+pub struct PohEntry {
+    pub num_hashes: u64,
+    pub hash: Hash,
+}
+
+impl Poh {
+    pub fn new(hash: Hash, hashes_per_tick: Option<u64>) -> Self {
+        Self::new_with_slot_info(hash, hashes_per_tick, 0)
+    }
+
+    pub fn new_with_slot_info(hash: Hash, hashes_per_tick: Option<u64>, tick_number: u64) -> Self {
+        let hashes_per_tick = hashes_per_tick.unwrap_or(LOW_POWER_MODE);
+        assert!(hashes_per_tick > 1);
+        let now = Instant::now();
+        Poh {
+            hash,
+            num_hashes: 0,
+            hashes_per_tick,
+            remaining_hashes_until_tick: hashes_per_tick,
+            tick_number,
+            slot_start_time: now,
+        }
+    }
+
+    pub fn reset(&mut self, hash: Hash, hashes_per_tick: Option<u64>) {
+        // retains ticks_per_slot: this cannot change without restarting the validator
+        let tick_number = 0;
+        *self = Poh::new_with_slot_info(hash, hashes_per_tick, tick_number);
+    }
+
+    pub fn hashes_per_tick(&self) -> u64 {
+        self.hashes_per_tick
+    }
+
+    pub fn hashes_per_tick_config(&self) -> Option<u64> {
+        (self.hashes_per_tick != LOW_POWER_MODE).then_some(self.hashes_per_tick)
+    }
+
+    pub fn target_poh_time(&self, target_ns_per_tick: u64) -> Instant {
+        assert!(self.hashes_per_tick > 0);
+        let offset_tick_ns = target_ns_per_tick * self.tick_number;
+        let hashes_since_tick = self.hashes_per_tick - self.remaining_hashes_until_tick;
+        let offset_ns = target_ns_per_tick * hashes_since_tick / self.hashes_per_tick;
+        self.slot_start_time + Duration::from_nanos(offset_ns + offset_tick_ns)
+    }
+
+    /// Return `true` if the caller needs to `tick()` next, i.e. if the
+    /// remaining_hashes is 1.
+    pub fn hash(&mut self, max_num_hashes: u64) -> bool {
+        let num_hashes = std::cmp::min(self.remaining_hashes_until_tick - 1, max_num_hashes);
+
+        for _ in 0..num_hashes {
+            self.hash = hash(self.hash.as_ref());
+        }
+        self.num_hashes += num_hashes;
+        self.remaining_hashes_until_tick -= num_hashes;
+
+        assert!(self.remaining_hashes_until_tick > 0);
+        self.remaining_hashes_until_tick == 1
+    }
+
+    pub fn record(&mut self, mixin: Hash) -> Option<PohEntry> {
+        if self.remaining_hashes_until_tick == 1 {
+            return None; // Caller needs to `tick()` first
+        }
+
+        self.hash = hashv(&[self.hash.as_ref(), mixin.as_ref()]);
+        let num_hashes = self.num_hashes + 1;
+        self.num_hashes = 0;
+        self.remaining_hashes_until_tick -= 1;
+
+        Some(PohEntry {
+            num_hashes,
+            hash: self.hash,
+        })
+    }
+
+    pub fn tick(&mut self) -> Option<PohEntry> {
+        self.hash = hash(self.hash.as_ref());
+        self.num_hashes += 1;
+        self.remaining_hashes_until_tick -= 1;
+
+        // If we are in low power mode then always generate a tick.
+        // Otherwise only tick if there are no remaining hashes
+        if self.hashes_per_tick != LOW_POWER_MODE && self.remaining_hashes_until_tick != 0 {
+            return None;
+        }
+
+        let num_hashes = self.num_hashes;
+        self.remaining_hashes_until_tick = self.hashes_per_tick;
+        self.num_hashes = 0;
+        self.tick_number += 1;
+        Some(PohEntry {
+            num_hashes,
+            hash: self.hash,
+        })
+    }
+
+    pub fn remaining_hashes_in_slot(&self, ticks_per_slot: u64) -> u64 {
+        // ticks_per_slot must be a power of two so we can use a bitmask
+        debug_assert!(ticks_per_slot.is_power_of_two() && ticks_per_slot > 0);
+        ticks_per_slot
+            .saturating_sub((self.tick_number & (ticks_per_slot.wrapping_sub(1))).wrapping_add(1))
+            .wrapping_mul(self.hashes_per_tick)
+            .wrapping_add(self.remaining_hashes_until_tick)
+    }
+}
+
+pub fn compute_hash_time(hashes_sample_size: u64) -> Duration {
+    info!("Running {hashes_sample_size} hashes...");
+    let mut v = Hash::default();
+    let start = Instant::now();
+    for _ in 0..hashes_sample_size {
+        v = hash(v.as_ref());
+    }
+    start.elapsed()
+}
+
+pub fn compute_hashes_per_tick(duration: Duration, hashes_sample_size: u64) -> u64 {
+    let elapsed_ms = compute_hash_time(hashes_sample_size).as_millis() as u64;
+    duration.as_millis() as u64 * hashes_sample_size / elapsed_ms
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        crate::poh::{Poh, PohEntry},
+        solana_hash::Hash,
+        solana_sha256_hasher::{hash, hashv},
+        std::{assert_matches, time::Duration},
+    };
+
+    fn verify(initial_hash: Hash, entries: &[(PohEntry, Option<Hash>)]) -> bool {
+        let mut current_hash = initial_hash;
+
+        for (entry, mixin) in entries {
+            assert_ne!(entry.num_hashes, 0);
+
+            for _ in 1..entry.num_hashes {
+                current_hash = hash(current_hash.as_ref());
+            }
+            current_hash = match mixin {
+                Some(mixin) => hashv(&[current_hash.as_ref(), mixin.as_ref()]),
+                None => hash(current_hash.as_ref()),
+            };
+            if current_hash != entry.hash {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    #[test]
+    fn test_target_poh_time() {
+        let zero = Hash::default();
+        for target_ns_per_tick in 10..12 {
+            let mut poh = Poh::new(zero, None);
+            assert_eq!(poh.target_poh_time(target_ns_per_tick), poh.slot_start_time);
+            poh.tick_number = 2;
+            assert_eq!(
+                poh.target_poh_time(target_ns_per_tick),
+                poh.slot_start_time + Duration::from_nanos(target_ns_per_tick * 2)
+            );
+            let mut poh = Poh::new(zero, Some(5));
+            assert_eq!(poh.target_poh_time(target_ns_per_tick), poh.slot_start_time);
+            poh.tick_number = 2;
+            assert_eq!(
+                poh.target_poh_time(target_ns_per_tick),
+                poh.slot_start_time + Duration::from_nanos(target_ns_per_tick * 2)
+            );
+            assert!(!poh.hash(3));
+            assert_eq!(
+                poh.target_poh_time(target_ns_per_tick),
+                poh.slot_start_time
+                    + Duration::from_nanos(target_ns_per_tick * 2 + target_ns_per_tick * 3 / 5)
+            );
+        }
+    }
+
+    #[test]
+    fn test_target_poh_time_after_record() {
+        let target_ns_per_tick = 100;
+        let mut poh = Poh::new(Hash::default(), Some(10));
+        assert!(!poh.hash(3));
+
+        assert_matches!(
+            poh.record(Hash::default()),
+            Some(PohEntry { num_hashes: 4, .. })
+        );
+        assert_eq!(poh.num_hashes, 0);
+        assert_eq!(
+            poh.target_poh_time(target_ns_per_tick),
+            poh.slot_start_time + Duration::from_nanos(40)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "hashes_per_tick > 1")]
+    fn test_target_poh_time_hashes_per_tick() {
+        let zero = Hash::default();
+        let poh = Poh::new(zero, Some(0));
+        let target_ns_per_tick = 10;
+        poh.target_poh_time(target_ns_per_tick);
+    }
+
+    #[test]
+    fn test_poh_verify() {
+        let zero = Hash::default();
+        let one = hash(zero.as_ref());
+        let two = hash(one.as_ref());
+        let one_with_zero = hashv(&[zero.as_ref(), zero.as_ref()]);
+
+        let mut poh = Poh::new(zero, None);
+        assert!(verify(
+            zero,
+            &[
+                (poh.tick().unwrap(), None),
+                (poh.record(zero).unwrap(), Some(zero)),
+                (poh.record(zero).unwrap(), Some(zero)),
+                (poh.tick().unwrap(), None),
+            ],
+        ));
+
+        assert!(verify(
+            zero,
+            &[(
+                PohEntry {
+                    num_hashes: 1,
+                    hash: one,
+                },
+                None
+            )],
+        ));
+        assert!(verify(
+            zero,
+            &[(
+                PohEntry {
+                    num_hashes: 2,
+                    hash: two,
+                },
+                None
+            )]
+        ));
+
+        assert!(verify(
+            zero,
+            &[(
+                PohEntry {
+                    num_hashes: 1,
+                    hash: one_with_zero,
+                },
+                Some(zero)
+            )]
+        ));
+        assert!(!verify(
+            zero,
+            &[(
+                PohEntry {
+                    num_hashes: 1,
+                    hash: zero,
+                },
+                None
+            )]
+        ));
+
+        assert!(verify(
+            zero,
+            &[
+                (
+                    PohEntry {
+                        num_hashes: 1,
+                        hash: one_with_zero,
+                    },
+                    Some(zero)
+                ),

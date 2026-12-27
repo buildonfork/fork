@@ -1,0 +1,10 @@
+// Asks the real Solana "would this launch work?". Nothing is signed, nothing is sent.   REAL=1 npx vitest run tests/coin-real.test.ts
+import { expect, test } from 'vitest'; import { generateKeyPairSync } from 'node:crypto'; import { launchMessage, poolOf, withSigs } from '@/lib/launchlab'; import { b58, toB64 } from '@/lib/wire';
+const URL_ = process.env.RPC || 'https://api.mainnet-beta.solana.com', rpc = async (method: string, params: unknown[]) => (await (await fetch(URL_, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json()) as { result: any; error?: unknown }; // eslint-disable-line @typescript-eslint/no-explicit-any
+test.runIf(process.env.REAL)('the real LaunchLab would take it', async () => {
+  const wallet = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' /* a public wallet with SOL, only looked at */, mint = b58(new Uint8Array(generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).subarray(12)));
+  const before = (await rpc('getBalance', [wallet])).result.value, tx = withSigs(launchMessage({ wallet, mint, name: 'A test that is never sent', ticker: 'TESTTESTTE', uri: `https://chain.buildonfork.com/coin/${mint}.json`, blockhash: b58(new Uint8Array(32).fill(1)) }), null, null);
+  const r = await rpc('simulateTransaction', [toB64(tx), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed', accounts: { encoding: 'base64', addresses: [wallet, poolOf(mint), mint] } }]); if (r.error) throw new Error(JSON.stringify(r.error)); const v = r.result.value;
+  if (v.err) console.log(v.logs.slice(-8).join('\n')); expect(v.err).toBe(null); const pool = Buffer.from(v.accounts[1].data[0], 'base64'), m = Buffer.from(v.accounts[2].data[0], 'base64');
+  console.log(`works, ${tx.length} bytes, ${v.unitsConsumed} units, costs ${(before - v.accounts[0].lamports) / 1e9} SOL with the fee; pool status ${pool[17]}, supply ${m.readBigUInt64LE(36)}, more coins possible: ${m.readUInt32LE(0) !== 0}, can be frozen: ${m.readUInt32LE(46) !== 0}`);
+}, 30000);

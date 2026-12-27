@@ -1,0 +1,12 @@
+/* a line around it and our bar on top: always there, and the page can never draw over them */
+.abox{border:1px solid rgba(236,234,226,.34);border-radius:2px;background:var(--dark);min-width:0}
+.abox-top{position:sticky;top:var(--head);z-index:5;padding:10px 14px 9px;background:var(--dark2);border-bottom:1px solid rgba(236,234,226,.34);border-radius:1px 1px 0 0;font-size:13px;line-height:1.4;color:var(--soft)}
+.abox-row{display:flex;align-items:center;gap:12px;min-width:0}.abox-row .sp{flex:1}.abox-row b{font-size:16px;font-weight:560;font-stretch:110%;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.abox-ai{padding:1px 7px;box-shadow:inset 0 0 0 1px var(--line);border-radius:2px;white-space:nowrap}.abox-row .link{color:var(--soft);white-space:nowrap}.abox-row .link:hover{color:var(--ink)}
+.abox-top p{margin-top:3px;overflow-wrap:anywhere}.abox-test{padding:8px 14px;background:var(--dark2);border-bottom:1px solid var(--line);color:var(--ink);font-size:13px}.abox-test .rail button{height:30px;padding:0 11px;font-size:13px}
+.abox-win{position:relative;height:var(--bw);overflow:hidden;contain:strict;background:var(--page)}.abox-at,.abox-at iframe{display:block;width:100%;height:100%;border:0}
+.abox-say{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;background:var(--page)}.abox-say h3{max-width:22em;text-wrap:balance}
+.abox-foot{display:flex;justify-content:space-between;gap:16px;padding:10px 14px;border-top:1px solid rgba(236,234,226,.34);font-size:13px;color:var(--soft)}.abox-foot .mono{white-space:nowrap}
+.abox-ask{display:grid;gap:14px}.abox-ask>div{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}
+@media(max-width:760px){.abox-win{height:var(--bh)}.abox-top{padding:9px 12px 8px}.abox-test{flex-wrap:wrap;gap:8px;padding:8px 12px}.abox-test>.mono{width:100%}.abox-test>.sp{display:none}.abox-test .rail button{padding:0 10px}.abox-test .btn{padding:0 11px;font-size:13px}}
+@media(max-width:900px){.abox-test{flex-wrap:wrap;gap:8px}.abox-test>.mono{width:100%}.abox-test>.sp{display:none}}
