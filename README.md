@@ -18,6 +18,7 @@ The coin stays on Solana. Its chain is where people do things together: take a c
 6. Any browser can load the same engine and run every block again from the first one (`public/line.js`, `src/lib/checker.ts`).
 7. Holders of $FORK can burn coins on Solana to pay for more actions on the chain `fork`, after the free ones of the day.
 8. The apps are Solana programs written in Rust (`chain/apps`). New ones can join the running chain `fork` through a block (`chain/builds`): people send ideas, Fork picks one, AI writes the app, Fork checks it, anybody can try it at [buildonfork.com/build](https://buildonfork.com/build), and holders vote.
+9. Fork This (`chain/lib/tweets.mjs`, `chain/lib/bot.mjs`): reply "fork this @ForkThisBot" under a post on X, or paste its link at [buildonfork.com/this](https://buildonfork.com/this), and the post gets its own chain. Block 1 carries the fingerprint of the post, not its words. An AI picks the name and the two sides, and refuses hate, private people and minors.
 
 ## Run it on your computer
 
@@ -76,7 +77,6 @@ Your file is `chain/my-engine.wasm`. It can have another SHA-256: Rust writes fo
 ## Still in development
 
 - Hard forks: splitting a coin launched on Fork into two.
-- Fork This: the bot that answers on X. Pasting a link to a post at [buildonfork.com/this](https://buildonfork.com/this) already works.
 - The Island and The Arena.
 - Blocks made by holders, and new apps, on other chains than `fork`.
 - Writing a fingerprint of all chains to Solana every hour.
